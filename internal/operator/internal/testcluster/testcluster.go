@@ -10,6 +10,7 @@ package testcluster
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -92,7 +93,10 @@ func (c *Cluster) Add(objects ...runtime.Object) {
 	defer c.lock.Unlock()
 
 	for _, object := range objects {
-		item := c.toUnstructured(object)
+		item, err := toUnstructured(object)
+		if err != nil {
+			c.t.Fatal(err)
+		}
 		resource, _ := meta.UnsafeGuessKindToResource(item.GroupVersionKind())
 		c.put(resource, item)
 	}
@@ -144,25 +148,38 @@ func (c *Cluster) Names(resource schema.GroupVersionResource) []string {
 	return sortedKeys(c.objects[resource])
 }
 
-func (c *Cluster) toUnstructured(object runtime.Object) *unstructured.Unstructured {
-	c.t.Helper()
-
+func toUnstructured(object runtime.Object) (*unstructured.Unstructured, error) {
 	if item, ok := object.(*unstructured.Unstructured); ok {
-		return item.DeepCopy()
+		return item.DeepCopy(), nil
 	}
 
 	kinds, _, err := scheme.Scheme.ObjectKinds(object)
 	if err != nil {
-		c.t.Fatal(err)
+		return nil, err
 	}
 	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(object)
 	if err != nil {
-		c.t.Fatal(err)
+		return nil, err
 	}
 	item := &unstructured.Unstructured{Object: content}
 	item.SetGroupVersionKind(kinds[0])
 
-	return item
+	return item, nil
+}
+
+// decode reads an object sent by a client. Built-in types can arrive in the
+// binary format that Kubernetes uses; anything else is JSON.
+func decode(r *http.Request) (*unstructured.Unstructured, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	if object, _, err := scheme.Codecs.UniversalDeserializer().Decode(body, nil, nil); err == nil {
+		return toUnstructured(object)
+	}
+	item := &unstructured.Unstructured{}
+
+	return item, json.Unmarshal(body, &item.Object)
 }
 
 func (c *Cluster) put(resource schema.GroupVersionResource, item *unstructured.Unstructured) {
@@ -210,8 +227,8 @@ func (c *Cluster) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Cluster) create(w http.ResponseWriter, r *http.Request, resource schema.GroupVersionResource, namespace string) {
-	item := &unstructured.Unstructured{}
-	if err := json.NewDecoder(r.Body).Decode(&item.Object); err != nil {
+	item, err := decode(r)
+	if err != nil {
 		refuse(w, apierrors.NewBadRequest(err.Error()))
 		return
 	}
