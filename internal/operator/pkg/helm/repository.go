@@ -34,9 +34,12 @@ type AddUpdateRepoRequest struct {
 func createFileIfNotThere(fileName string) error {
 	_, err := os.Stat(fileName)
 	if os.IsNotExist(err) {
-		// create changes
-		_, err = createFullPath(fileName)
-		return err
+		file, err := createFullPath(fileName)
+		if err != nil {
+			return err
+		}
+
+		return file.Close()
 	}
 
 	return nil
