@@ -13,6 +13,7 @@ interface CustomMonacoEditorProps {
   onCodeSelection?: () => void; // Optional callback for when code is selected
   height?: string; // Optional height prop
   language?: string;
+  readOnly?: boolean;
 }
 
 let highlighterInstance: Highlighter | null = null;
@@ -40,7 +41,8 @@ const CustomMonacoEditor: React.FC<CustomMonacoEditorProps> = ({
   theme,
   onCodeSelection,
   height = "81vh",
-  language = "yaml"
+  language = "yaml",
+  readOnly = false
 }) => {
   const { addStructuredContent, setIsOpen } = useDrawer();
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -324,6 +326,7 @@ const CustomMonacoEditor: React.FC<CustomMonacoEditorProps> = ({
       theme={theme}
       onMount={handleEditorDidMount}
       options={{
+        readOnly,
         minimap: { enabled: false },
         fontSize: 14,
         lineNumbers: 'on',
