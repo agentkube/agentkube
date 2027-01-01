@@ -51,7 +51,7 @@ Whether you’re a developer looking to scale your application or a DevOps engin
 
 ## Getting Started
 
-Before installing Agentkube, ensure your system meets the minimum requirements:
+Agentkube runs on:
 
 - **macOS:** 10.14 or higher
 - **Windows:** Windows 10 or higher
@@ -59,19 +59,7 @@ Before installing Agentkube, ensure your system meets the minimum requirements:
 
 ### Installation
 
-Install via Homebrew (macOS):
-
-```bash
-brew install --cask agentkube
-```
-
-Or download the latest version (v0.0.12) directly:
-
-- **Mac** [[Arm](https://github.com/agentkube/agentkube/releases/download/v0.0.12/Agentkube_0.0.12_aarch64.dmg)] [[Intel](https://github.com/agentkube/agentkube/releases/download/v0.0.12/Agentkube_0.0.12_x64.dmg)]
-- **Windows** [[64-bit](https://github.com/agentkube/agentkube/releases/download/v0.0.12/Agentkube_0.0.12_x64-setup.exe)] [[32-bit](https://github.com/agentkube/agentkube/releases/download/v0.0.12/Agentkube_0.0.12_x86-setup.exe)]
-- **Linux** [[Deb](https://github.com/agentkube/agentkube/releases/download/v0.0.12/Agentkube_0.0.12_amd64.deb)] [[RPM](https://github.com/agentkube/agentkube/releases/download/v0.0.12/Agentkube-0.0.12-1.x86_64.rpm)]
-
-> **Note:** Windows version is not signed - choose "More info > Run anyway" when prompted.
+**New release coming soon.** Downloads are paused while we prepare the next version. Watch this repository to hear when it's ready.
 
 For comprehensive documentation, visit [docs.agentkube.com](https://docs.agentkube.com).
 
