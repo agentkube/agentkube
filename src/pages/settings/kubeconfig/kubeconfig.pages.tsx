@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AddKubeConfigDialog from '@/components/custom/kubeconfig/addkubeconfig.component';
-import { getUploadedContexts, deleteUploadedContext, validateKubeconfigPath, validateKubeconfigFolder, uploadKubeconfigContent } from '@/api/cluster';
+import { validateKubeconfigPath, validateKubeconfigFolder, uploadKubeconfigContent } from '@/api/cluster';
 import { useCluster } from '@/contexts/clusterContext';
 
 const Kubeconfig = () => {
@@ -111,30 +111,9 @@ const Kubeconfig = () => {
         externalPaths: updatedPaths
       });
 
-      // If this path was from an uploaded kubeconfig, also delete the contexts
-      // Check if the path contains uploaded configs and delete them
-      try {
-        const uploadedContexts = await getUploadedContexts();
-        const contextsToDelete = (uploadedContexts?.contexts || []).filter(ctx =>
-          ctx.name && path.includes(ctx.name.split('-')[0]) // Match source name
-        );
-
-        // Delete each context associated with this path
-        for (const context of contextsToDelete) {
-          try {
-            await deleteUploadedContext(context.name);
-          } catch (error) {
-            console.error(`Failed to delete context ${context.name}:`, error);
-          }
-        }
-      } catch (error) {
-        console.error('Failed to get uploaded contexts:', error);
-        // Continue with path removal even if we can't get uploaded contexts
-      }
-
       toast({
         title: "Path removed",
-        description: "External path and associated contexts have been removed successfully.",
+        description: "Its clusters leave the list the next time Agentkube starts. Uploaded clusters are not changed.",
       });
     } catch (error) {
       console.error('Failed to remove path:', error);
