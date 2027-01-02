@@ -15,6 +15,7 @@ import {
   V1Ingress
 } from '@kubernetes/client-node';
 import { SearchResponse } from '@/types/search';
+import { patchError, PatchOperation } from '@/utils/resource-patch';
 
 /**
  * Configuration options for API requests
@@ -453,71 +454,6 @@ export async function createResource<T extends keyof KubernetesTypeMapping>(
 }
 
 /**
- * Updates an existing Kubernetes resource using PUT (replace)
- * 
- * @param clusterName The cluster name where the resource exists
- * @param resourceType The type of resource to update (e.g., 'pods', 'deployments')
- * @param name The name of the resource to update
- * @param resourceData The updated resource definition data
- * @param options Options for the request including namespace, apiGroup, etc.
- * @returns Promise with the updated resource
- */
-export async function updateResource<T extends keyof KubernetesTypeMapping>(
-  clusterName: string,
-  resourceType: T,
-  name: string,
-  resourceData: any,
-  options: RequestOptions = {}
-): Promise<KubernetesTypeMapping[T]> {
-  const {
-    namespace,
-    apiGroup,
-    apiVersion = 'v1',
-  } = options;
-
-  // Determine if we're using a core API or custom API group
-  const baseUrl = apiGroup
-    ? `${OPERATOR_URL}/clusters/${clusterName}/apis/${apiGroup}/${apiVersion}`
-    : `${OPERATOR_URL}/clusters/${clusterName}/api/${apiVersion}`;
-
-  // Build path based on resource type and namespace
-  let resourcePath = namespace 
-    ? `namespaces/${namespace}/${resourceType}/${name}`
-    : `${resourceType as string}/${name}`;
-
-  // Build full URL
-  const fullUrl = `${baseUrl}/${resourcePath}`;
-
-  try {
-    // Make the HTTP request
-    const response = await fetch(fullUrl, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      // credentials: 'include', // Include cookies for auth
-      body: JSON.stringify(resourceData),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      try {
-        const errorJson = JSON.parse(errorText);
-        throw new Error(errorJson.message || `Failed to update resource (${response.status}): ${response.statusText}`);
-      } catch (e) {
-        throw new Error(`Failed to update resource (${response.status}): ${errorText}`);
-      }
-    }
-
-    return await response.json();
-  } catch (error) {
-    console.error('Error updating resource:', error);
-    throw error;
-  }
-}
-
-/**
  * Patches an existing Kubernetes resource using the JSON patch format
  * 
  * @param clusterName The cluster name where the resource exists
@@ -531,7 +467,7 @@ export async function patchResource<T extends keyof KubernetesTypeMapping>(
   clusterName: string,
   resourceType: T,
   name: string,
-  patchData: any[],
+  patchData: PatchOperation[],
   options: RequestOptions = {}
 ): Promise<KubernetesTypeMapping[T]> {
   const {
@@ -566,13 +502,7 @@ export async function patchResource<T extends keyof KubernetesTypeMapping>(
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      try {
-        const errorJson = JSON.parse(errorText);
-        throw new Error(errorJson.message || `Failed to patch resource (${response.status}): ${response.statusText}`);
-      } catch (e) {
-        throw new Error(`Failed to patch resource (${response.status}): ${errorText}`);
-      }
+      throw patchError(response.status, await response.text());
     }
 
     return await response.json();

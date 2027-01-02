@@ -4,8 +4,9 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Sun, Moon, Save, ArrowLeft, GripVertical, Wand2, Settings } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
-import { cleanMetadataForUpdate, jsonToYaml, yamlToJson } from '@/utils/yaml';
-import { updateResource } from '@/api/internal/resources';
+import { jsonToYaml, yamlToJson } from '@/utils/yaml';
+import { createResourcePatch, ResourceChangedError } from '@/utils/resource-patch';
+import { patchResource } from '@/api/internal/resources';
 // import { chatStream } from '@/api/orchestrator.chat';
 import { motion, AnimatePresence } from 'framer-motion';
 import { scanConfig } from '@/api/scanner/security'; // Add this import
@@ -68,9 +69,10 @@ const AIEditor: React.FC<AIEditorProps> = ({
     return cached || 'github-dark';
   });
   const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [hasChanges, setHasChanges] = useState<boolean>(false);
   const [securityReport, setSecurityReport] = useState<MisconfigurationReport | null>(null);
   const [isScanning, setIsScanning] = useState<boolean>(false);
+
+  const hasChanges = yamlContent !== originalContent;
 
   // State for sidebar visibility
   const [showSidebar, setShowSidebar] = useState<boolean>(false);
@@ -129,7 +131,6 @@ const AIEditor: React.FC<AIEditorProps> = ({
   const handleEditorChange = (value: string | undefined) => {
     if (value !== undefined) {
       setYamlContent(value);
-      setHasChanges(value !== originalContent);
     }
   };
 
@@ -148,16 +149,21 @@ const AIEditor: React.FC<AIEditorProps> = ({
 
     setIsSaving(true);
     try {
-      // Convert YAML to JSON
-      const jsonContent = yamlToJson(yamlContent);
+      // Send only what was edited, so the rest of the resource stays as it is
+      const patch = createResourcePatch(yamlToJson(originalContent), yamlToJson(yamlContent));
+      if (patch.length === 0) {
+        toast({
+          title: "Nothing to save",
+          description: "Your edits don't change any settings that can be saved."
+        });
+        return;
+      }
 
-      const updatedJsonPayload = cleanMetadataForUpdate(jsonContent)
-      // Update the resource
-      await updateResource(
+      const saved = await patchResource(
         currentContext.name,
         resourceType as any,
         resourceName,
-        updatedJsonPayload,
+        patch,
         {
           namespace,
           apiGroup,
@@ -171,11 +177,20 @@ const AIEditor: React.FC<AIEditorProps> = ({
         variant: "success"
       });
 
-      // Update the original content to match current content
-      setOriginalContent(yamlContent);
-      setHasChanges(false);
+      // Carry on from the cluster's copy, which can differ from what was typed
+      const savedYaml = jsonToYaml(saved);
+      setYamlContent(savedYaml);
+      setOriginalContent(savedYaml);
     } catch (error) {
       console.error(`Error saving ${resourceType}:`, error);
+      if (error instanceof ResourceChangedError) {
+        toast({
+          title: `Not saved: this ${kind} has changed on the cluster`,
+          description: "Copy your edits, reload, then try again.",
+          variant: "destructive"
+        });
+        return;
+      }
       toast({
         title: "Error",
         description: error instanceof Error ? error.message : `Failed to save ${kind}`,
@@ -371,6 +386,7 @@ const AIEditor: React.FC<AIEditorProps> = ({
                   onChange={handleEditorChange}
                   theme={editorTheme}
                   onCodeSelection={handleAddResourceContext}
+                  readOnly={isSaving}
                 />
               </div>
             </div>
