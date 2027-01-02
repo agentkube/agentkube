@@ -14,6 +14,7 @@ import { Terminal, Plus, X, ChevronDown, ExternalLink, MoreHorizontal, Edit2, Ch
 import { toast as sooner } from "sonner";
 import { invoke } from '@tauri-apps/api/core';
 import { SiClaude } from '@icons-pack/react-simple-icons';
+import { quoteForCommandPrompt, quoteForPowerShell, quoteForUnixShell } from '@/utils/shell-quote';
 import TerminalTab from './terminaltab.component';
 import BrowserTab from '../browser/browser.component';
 import EditorTab from '@/components/editortab/editortab.component';
@@ -399,12 +400,12 @@ const TerminalManager: React.FC<TerminalManagerProps> = ({
 
           let contextCmd = '';
           if (isPowerShell) {
-            contextCmd = `$env:KUBECONFIG="${kubeconfig}"; kubectl config use-context "${originalName}"; clear`;
+            contextCmd = `$env:KUBECONFIG=${quoteForPowerShell(kubeconfig)}; kubectl config use-context ${quoteForPowerShell(originalName)}; clear`;
           } else if (isCmd) {
-            contextCmd = `set KUBECONFIG=${kubeconfig} && kubectl config use-context ${originalName} && cls`;
+            contextCmd = `set ${quoteForCommandPrompt(`KUBECONFIG=${kubeconfig}`)} && kubectl config use-context ${quoteForCommandPrompt(originalName)} && cls`;
           } else {
             // Default to Unix-style (Zsh/Bash)
-            contextCmd = `export KUBECONFIG="${kubeconfig}" && kubectl config use-context "${originalName}" && clear`;
+            contextCmd = `export KUBECONFIG=${quoteForUnixShell(kubeconfig)} && kubectl config use-context ${quoteForUnixShell(originalName)} && clear`;
           }
 
           finalCommand = initialCommand ? `${contextCmd} && ${initialCommand}` : contextCmd;
