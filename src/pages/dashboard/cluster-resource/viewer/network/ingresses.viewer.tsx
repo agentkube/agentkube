@@ -463,9 +463,9 @@ const IngressViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={ingressData}
+              onSaved={setIngressData}
               namespace={ingressData.metadata.namespace || ''}
               currentContext={currentContext}
-            // resourceType="ingresses"
             />
           </TabsContent>
 

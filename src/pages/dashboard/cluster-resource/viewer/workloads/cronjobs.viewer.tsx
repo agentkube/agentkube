@@ -899,6 +899,7 @@ const CronJobViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={cronJobData}
+              onSaved={setCronJobData}
               namespace={cronJobData.metadata.namespace || ''}
               currentContext={currentContext}
             />

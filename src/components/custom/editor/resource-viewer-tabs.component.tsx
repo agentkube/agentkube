@@ -8,7 +8,10 @@ interface ResourceViewerYamlTabProps {
   // Make these optional since we'll extract them from resourceData
   apiGroup?: string;
   apiVersion?: string;
+  // The name used in addresses, such as "pods". Looked up when left out.
   resourceType?: string;
+  // Given the cluster's copy after a save, so the page can show it
+  onSaved: (resource: any) => void;
 }
 
 const ResourceViewerYamlTab: React.FC<ResourceViewerYamlTabProps> = ({
@@ -17,7 +20,8 @@ const ResourceViewerYamlTab: React.FC<ResourceViewerYamlTabProps> = ({
   currentContext,
   apiGroup,
   apiVersion,
-  resourceType
+  resourceType,
+  onSaved
 }) => {
   // Extract API information from the resource data if not provided
   // For core resources (like ConfigMaps), apiVersion is just "v1" with no group
@@ -38,17 +42,10 @@ const ResourceViewerYamlTab: React.FC<ResourceViewerYamlTabProps> = ({
   const extractedApiVersion = apiVersion || (resourceData?.apiVersion ? 
     (resourceData.apiVersion.includes('/') ? resourceData.apiVersion.split('/')[1] : resourceData.apiVersion) : 'v1');
   
-  // Get resource type from kind if not provided
-  const extractedResourceType = resourceType || (resourceData?.kind ? 
-    `${resourceData.kind.toLowerCase()}s` : ''); // Simple pluralization
-
   // Extract namespace if not provided
   const extractedNamespace = namespace || resourceData?.metadata?.namespace || '';
   
-  // Format resource kind for display (e.g., "pods" -> "Pod")
-  const kind = resourceData?.kind || 
-    (extractedResourceType.charAt(0).toUpperCase() + 
-     extractedResourceType.substring(1, extractedResourceType.length - 1));
+  const kind = resourceData?.kind || '';
 
   return (
     <AIEditor
@@ -58,8 +55,9 @@ const ResourceViewerYamlTab: React.FC<ResourceViewerYamlTabProps> = ({
       resourceName={resourceData?.metadata?.name || ''}
       apiGroup={extractedApiGroup}
       apiVersion={extractedApiVersion}
-      resourceType={extractedResourceType}
+      resourceType={resourceType}
       kind={kind}
+      onSaved={onSaved}
     />
   );
 };

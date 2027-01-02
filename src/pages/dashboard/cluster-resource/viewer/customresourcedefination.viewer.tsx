@@ -649,7 +649,7 @@ const CustomResourceDefinitionViewer = () => {
             </TabsContent>
 
             <TabsContent value="yaml" className="mt-4">
-              <ResourceViewerYamlTab resourceData={crd} currentContext={currentContext} />
+              <ResourceViewerYamlTab resourceData={crd} onSaved={setCRD} currentContext={currentContext} />
             </TabsContent>
 
             <TabsContent value="json" className="mt-4">

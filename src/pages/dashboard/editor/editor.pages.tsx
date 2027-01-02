@@ -6,6 +6,7 @@ import { Sun, Moon, Save, ArrowLeft, GripVertical, Wand2, Settings } from 'lucid
 import { toast } from '@/hooks/use-toast';
 import { jsonToYaml, yamlToJson } from '@/utils/yaml';
 import { createResourcePatch, ResourceChangedError } from '@/utils/resource-patch';
+import { getPluralName } from '@/api/internal/discovery';
 import { patchResource } from '@/api/internal/resources';
 // import { chatStream } from '@/api/orchestrator.chat';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -37,10 +38,12 @@ interface AIEditorProps {
   apiGroup?: string;
   // API version (defaults to 'v1')
   apiVersion?: string;
-  // Resource type (e.g., 'pods', 'deployments', 'statefulsets')
-  resourceType: string;
+  // Name used in addresses (e.g., 'pods'). The cluster is asked when left out
+  resourceType?: string;
   // Resource kind display name (e.g., 'Pod', 'Deployment')
   kind: string;
+  // Given the cluster's copy after a save
+  onSaved: (resource: any) => void;
   // Optional onBack handler
   onBack?: () => void;
 }
@@ -55,6 +58,7 @@ const AIEditor: React.FC<AIEditorProps> = ({
   apiGroup = '',
   apiVersion = 'v1',
   resourceType,
+  onSaved,
   kind,
   onBack
 }) => {
@@ -161,7 +165,7 @@ const AIEditor: React.FC<AIEditorProps> = ({
 
       const saved = await patchResource(
         currentContext.name,
-        resourceType as any,
+        (resourceType || await getPluralName(currentContext.name, apiGroup, apiVersion, kind)) as any,
         resourceName,
         patch,
         {
@@ -181,8 +185,9 @@ const AIEditor: React.FC<AIEditorProps> = ({
       const savedYaml = jsonToYaml(saved);
       setYamlContent(savedYaml);
       setOriginalContent(savedYaml);
+      onSaved(saved);
     } catch (error) {
-      console.error(`Error saving ${resourceType}:`, error);
+      console.error(`Error saving ${kind}:`, error);
       if (error instanceof ResourceChangedError) {
         toast({
           title: `Not saved: this ${kind} has changed on the cluster`,

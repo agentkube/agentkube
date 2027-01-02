@@ -615,6 +615,7 @@ const ReplicationControllerViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={rcData}
+              onSaved={setRCData}
               namespace={rcData.metadata.namespace || ''}
               currentContext={currentContext}
             />

@@ -707,6 +707,7 @@ const SecretViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={secretData}
+              onSaved={setSecretData}
               namespace={secretData.metadata.namespace || ''}
               currentContext={currentContext}
             />

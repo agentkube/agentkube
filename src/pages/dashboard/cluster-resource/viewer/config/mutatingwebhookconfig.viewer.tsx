@@ -662,6 +662,7 @@ const MutatingWebhookViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={webhookData}
+              onSaved={setWebhookData}
               currentContext={currentContext}
             />
           </TabsContent>

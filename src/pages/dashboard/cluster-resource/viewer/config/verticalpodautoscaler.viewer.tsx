@@ -844,6 +844,7 @@ const VerticalPodAutoscalerViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={vpaData}
+              onSaved={setVPAData}
               namespace={vpaData.metadata.namespace || ''}
               currentContext={currentContext}
             />

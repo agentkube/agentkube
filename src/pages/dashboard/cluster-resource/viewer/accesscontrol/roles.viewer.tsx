@@ -779,6 +779,7 @@ const RoleViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={roleData}
+              onSaved={setRoleData}
               namespace={roleData.metadata.namespace || ''}
               currentContext={currentContext}
             />

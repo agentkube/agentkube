@@ -955,6 +955,7 @@ const HorizontalPodAutoscalerViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={hpaData}
+              onSaved={setHPAData}
               namespace={hpaData.metadata.namespace || ''}
               currentContext={currentContext}
             />

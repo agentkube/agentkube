@@ -505,6 +505,7 @@ const RuntimeClassViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={runtimeClassData}
+              onSaved={setRuntimeClassData}
               currentContext={currentContext}
             />
           </TabsContent>

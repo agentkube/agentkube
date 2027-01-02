@@ -745,9 +745,9 @@ const NetworkPolicyViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={networkPolicyData}
+              onSaved={setNetworkPolicyData}
               namespace={networkPolicyData.metadata.namespace || ''}
               currentContext={currentContext}
-            // resourceType="networkpolicies"
             />
           </TabsContent>
 

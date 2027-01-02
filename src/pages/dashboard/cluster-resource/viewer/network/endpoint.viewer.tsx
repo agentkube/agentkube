@@ -440,9 +440,9 @@ const EndpointViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={endpointData}
+              onSaved={setEndpointData}
               namespace={endpointData.metadata.namespace || ''}
               currentContext={currentContext}
-            // resourceType="endpoints"
             />
           </TabsContent>
 

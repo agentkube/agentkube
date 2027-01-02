@@ -473,6 +473,7 @@ const PriorityClassViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={pcData}
+              onSaved={setPCData}
               currentContext={currentContext}
             />
           </TabsContent>
