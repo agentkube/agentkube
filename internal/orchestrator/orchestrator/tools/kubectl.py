@@ -7,6 +7,7 @@ import subprocess
 from agents import function_tool
 from typing import Dict, Optional
 from config import get_settings
+from orchestrator.tools.cluster_target import find_cluster_target, quote_argument
 import random
 import time
 import threading
@@ -20,19 +21,27 @@ AK_OPERATOR_URL = "http://localhost:4688/api/v1"
 
 _current_kubecontext: Optional[str] = None
 _current_kubeconfig_path: Optional[str] = None
+# The name kubectl knows each cluster by, for clusters the app lists under another name
+_kubectl_names: Dict[str, str] = {}
 
 def set_kubecontext(context: Optional[str], kubeconfig_path: Optional[str] = None):
     """Set the global kubecontext for all kubectl operations"""
     global _current_kubecontext, _current_kubeconfig_path
     _current_kubecontext = context
     
-    # Use provided kubeconfig path if available, otherwise detect it
-    if kubeconfig_path:
+    if not context:
         _current_kubeconfig_path = kubeconfig_path
-    elif context:
-        _current_kubeconfig_path = detect_kubeconfig_path(context)
-    else:
-        _current_kubeconfig_path = None
+        return
+
+    target = find_cluster_target(context)
+    _kubectl_names[context] = target.context
+
+    # Use provided kubeconfig path if available, otherwise detect it
+    _current_kubeconfig_path = kubeconfig_path or target.kubeconfig or detect_kubeconfig_path(context)
+
+def current_kubectl_context() -> Optional[str]:
+    """Get the current cluster's name in its kubeconfig file"""
+    return _kubectl_names.get(_current_kubecontext, _current_kubecontext)
 
 def detect_kubeconfig_path(context_name: str) -> Optional[str]:
     """
@@ -82,11 +91,11 @@ def build_kubectl_command(base_command: str) -> str:
     
     # Add kubeconfig if using external kubeconfig
     if _current_kubeconfig_path:
-        command += f" --kubeconfig={_current_kubeconfig_path}"
+        command += f" --kubeconfig={quote_argument(_current_kubeconfig_path)}"
     
     # Add context
     if _current_kubecontext:
-        command += f" --context {_current_kubecontext}"
+        command += f" --context {quote_argument(current_kubectl_context())}"
     
     return command
     

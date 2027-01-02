@@ -1,5 +1,6 @@
 import subprocess
 from orchestrator.db.models.command import ExecuteCommandResponse
+from orchestrator.tools.cluster_target import find_cluster_target, quote_argument
 from config import get_settings
 
 class CommandService:
@@ -35,7 +36,10 @@ class CommandService:
                 command = command.replace("kubectl", kubectl_path, 1)
             
             # Add context to the command
-            full_command = f'{command} --context {kubecontext}'
+            target = find_cluster_target(kubecontext)
+            full_command = f'{command} --context {quote_argument(target.context)}'
+            if target.kubeconfig:
+                full_command += f' --kubeconfig={quote_argument(target.kubeconfig)}'
             
             result = subprocess.run(
                 full_command,
