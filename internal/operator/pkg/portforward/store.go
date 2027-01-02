@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/agentkube/operator/pkg/cache"
 	"github.com/agentkube/operator/pkg/logger"
@@ -39,12 +40,16 @@ func portforwardStore(cache cache.Cache[interface{}], p portForward) {
 	}
 }
 
-// stopOrDeletePortForward stops or deletes a port forward by its cluster and id.
-// It takes three parameters: cluster is the name of the cluster, id is the unique identifier of the port forward,
-// isStopRequest is a boolean value indicating whether to stop or delete the port forward.
-// It returns an error value indicating whether the operation is successful or not.
+// storeLock covers changes that read a forward and then write it back.
+var storeLock sync.Mutex
+
+// stopOrDeletePortForward closes a port forward. A stop keeps it in the list
+// as stopped, and a delete removes it.
 func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id string, isStopRequest bool) error {
-	portforward, err := getPortForwardByID(cache, cluster, id)
+	storeLock.Lock()
+	defer storeLock.Unlock()
+
+	forward, err := getPortForwardByID(cache, cluster, id)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{"cluster": cluster, "id": id},
 			err, "getting portforward")
@@ -52,22 +57,43 @@ func stopOrDeletePortForward(cache cache.Cache[interface{}], cluster string, id 
 		return err
 	}
 
-	if isStopRequest {
-		// close the channel to stop the portforward
-		portforward.closeChan <- struct{}{}
-		portforward.Status = STOPPED
-		portforwardStore(cache, portforward)
-	} else {
-		err := cache.Delete(context.Background(), portforwardKeyGenerator(portforward))
-		if err != nil {
-			logger.Log(logger.LevelError, map[string]string{"cluster": cluster, "id": id},
-				err, "deleting portforward")
+	askToStop(forward.closeChan)
 
-			return err
-		}
+	if isStopRequest {
+		forward.Status = STOPPED
+		forward.Error = ""
+		portforwardStore(cache, forward)
+
+		return nil
 	}
 
-	return nil
+	err = cache.Delete(context.Background(), portforwardKeyGenerator(forward))
+	if err != nil {
+		logger.Log(logger.LevelError, map[string]string{"cluster": cluster, "id": id},
+			err, "deleting portforward")
+	}
+
+	return err
+}
+
+// recordEnd marks a forward that ended by itself, with the reason. One that the
+// user stopped, deleted or started again is left as it is.
+func recordEnd(cache cache.Cache[interface{}], ended portForward, reason error) {
+	storeLock.Lock()
+	defer storeLock.Unlock()
+
+	current, err := getPortForwardByID(cache, ended.Cluster, ended.ID)
+	if err != nil || current.closeChan != ended.closeChan || current.Status != RUNNING {
+		return
+	}
+
+	current.Status = STOPPED
+	if reason != nil {
+		current.Status = FAILED
+		current.Error = reason.Error()
+	}
+
+	portforwardStore(cache, current)
 }
 
 // getPortForwardList returns a list of port forwards by its cluster name.
@@ -84,7 +110,10 @@ func getPortForwardList(cache cache.Cache[interface{}], cluster string) []portFo
 
 	portForwards := []portForward{}
 	for _, v := range portforwards {
-		portForwards = append(portForwards, v.(portForward))
+		// The key of "prod-eu" starts with "prod" as well.
+		if forward, ok := v.(portForward); ok && forward.Cluster == cluster {
+			portForwards = append(portForwards, forward)
+		}
 	}
 
 	return portForwards

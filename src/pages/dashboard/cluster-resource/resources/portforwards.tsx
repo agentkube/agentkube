@@ -61,18 +61,18 @@ const PortForwards: React.FC = () => {
     setRefreshTrigger(prev => prev + 1);
   };
 
-  const handleStopOrDelete = async (portForwardId: string, stopOrDelete: boolean) => {
+  const handleStopOrDelete = async (portForwardId: string, action: 'stop' | 'delete') => {
     if (!currentContext) return;
 
     try {
       await stopPortForward({
         id: portForwardId,
         cluster: currentContext.name,
-        stopOrDelete
+        action
       });
 
       // Update UI - either refresh the list or update status locally
-      if (stopOrDelete) {
+      if (action === 'delete') {
         // Remove from the list if deleted
         setPortForwards(prev => prev.filter(pf => pf.id !== portForwardId));
       } else {
@@ -83,13 +83,13 @@ const PortForwards: React.FC = () => {
       }
 
       toast({
-        title: stopOrDelete ? "Port Forward Deleted" : "Port Forward Stopped",
-        description: `Port forward was successfully ${stopOrDelete ? 'deleted' : 'stopped'}.`
+        title: action === 'delete' ? "Port Forward Deleted" : "Port Forward Stopped",
+        description: `Port forward was successfully ${action === 'delete' ? 'deleted' : 'stopped'}.`
       });
     } catch (err) {
       toast({
         title: "Operation Failed",
-        description: err instanceof Error ? err.message : `Failed to ${stopOrDelete ? 'delete' : 'stop'} port forward`,
+        description: err instanceof Error ? err.message : `Failed to ${action} port forward`,
         variant: "destructive"
       });
     } finally {
@@ -150,8 +150,8 @@ const PortForwards: React.FC = () => {
             </DialogTitle>
             <DialogDescription>
               {confirmDialog.action === 'delete'
-                ? 'Are you sure you want to delete this port forward? This action cannot be undone.'
-                : 'Are you sure you want to stop this port forward? You can restart it later if needed.'}
+                ? 'This closes the port forward and removes it from the list.'
+                : 'This closes the port forward. It stays in the list as stopped.'}
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
@@ -166,7 +166,7 @@ const PortForwards: React.FC = () => {
             </Button>
             <Button
               variant={confirmDialog.action === 'delete' ? 'destructive' : 'default'}
-              onClick={() => handleStopOrDelete(confirmDialog.id, confirmDialog.action === 'delete')}
+              onClick={() => handleStopOrDelete(confirmDialog.id, confirmDialog.action)}
             >
               {confirmDialog.action === 'delete' ? 'Delete' : 'Stop'}
             </Button>
@@ -201,6 +201,9 @@ const PortForwards: React.FC = () => {
                       <span className={`px-2 py-1 rounded-[0.3rem] text-xs font-medium ${getStatusBadgeClass(portForward.status)}`}>
                         {portForward.status}
                       </span>
+                      {portForward.error && (
+                        <p className="mt-1 max-w-xs text-xs text-muted-foreground">{portForward.error}</p>
+                      )}
                     </TableCell>
                     <TableCell>
                       <span className="font-mono">{portForward.port}</span>

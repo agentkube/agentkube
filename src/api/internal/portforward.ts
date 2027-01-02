@@ -52,7 +52,7 @@ export interface PortForward {
 export interface StopPortForwardRequest {
   id: string;              // Port forward ID
   cluster: string;         // Cluster name
-  stopOrDelete: boolean;   // true to delete, false to stop
+  action: 'stop' | 'delete'; // stop keeps it in the list, delete removes it
 }
 
 /**
@@ -90,20 +90,21 @@ export async function startPortForward(request: PortForwardRequest): Promise<Por
  * @param request Port forward stop/delete request
  * @returns Promise that resolves when successfully stopped/deleted
  */
-export async function stopPortForward(request: StopPortForwardRequest): Promise<void> {
+export async function stopPortForward({ id, cluster, action }: StopPortForwardRequest): Promise<void> {
   try {
     const response = await fetch(`${OPERATOR_URL}/portforward/stop`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(request),
+      // The operator reads true as stop and false as delete.
+      body: JSON.stringify({ id, cluster, stopOrDelete: action === 'stop' }),
       credentials: 'include', // Include cookies for auth
     });
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Failed to stop port forward: ${errorText}`);
+      throw new Error(`Failed to ${action} port forward: ${errorText}`);
     }
   } catch (error) {
     console.error('Error stopping port forward:', error);
