@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useNavigate } from 'react-router-dom';
 import { calculateAge } from '@/utils/age';
-import { NamespaceSelector, ErrorComponent } from '@/components/custom';
+import { NamespaceSelector, ErrorComponent, DeletionDialog } from '@/components/custom';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -128,6 +128,7 @@ const CustomResources: React.FC = () => {
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const [activeCRD, setActiveCRD] = useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
+  const [resourceToDelete, setResourceToDelete] = useState<CustomResource | null>(null);
   const { isReconMode } = useReconMode();
 
   // Add sorting state
@@ -488,8 +489,8 @@ const CustomResources: React.FC = () => {
     }
   };
 
-  // Function to handle resource deletion
-  const handleDeleteResource = async (resource: CustomResource) => {
+  // Ask before deleting a resource
+  const handleDeleteResource = (resource: CustomResource) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -499,7 +500,14 @@ const CustomResources: React.FC = () => {
       return;
     }
 
-    if (!resource.metadata?.name || !currentContext) {
+    setResourceToDelete(resource);
+  };
+
+  // Delete the resource the user confirmed
+  const confirmResourceDeletion = async () => {
+    const resource = resourceToDelete;
+
+    if (!resource?.metadata?.name || !currentContext) {
       return;
     }
 
@@ -539,6 +547,7 @@ const CustomResources: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Failed to delete custom resource');
     } finally {
       setDeleteLoading(null);
+      setResourceToDelete(null);
     }
   };
 
@@ -1042,6 +1051,19 @@ const CustomResources: React.FC = () => {
             </div>
           )}
         </div>
+      )}
+
+      {resourceToDelete && (
+        <DeletionDialog
+          isOpen
+          onClose={() => setResourceToDelete(null)}
+          onConfirm={confirmResourceDeletion}
+          title="Delete Custom Resource"
+          description={`Are you sure you want to delete the ${activeCRD} "${resourceToDelete.metadata?.name}"${resourceToDelete.metadata?.namespace ? ` in namespace "${resourceToDelete.metadata.namespace}"` : ''}?`}
+          resourceName={resourceToDelete.metadata?.name || ''}
+          resourceType={activeCRD || 'resource'}
+          isLoading={deleteLoading !== null}
+        />
       )}
     </div>
   );
