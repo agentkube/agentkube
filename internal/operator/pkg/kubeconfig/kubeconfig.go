@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -31,7 +32,13 @@ const (
 
 // Context contains all information related to a kubernetes context.
 type Context struct {
-	Name        string                 `json:"name"`
+	// Name is how the app lists the context. It is unique and safe to use in a URL.
+	Name string `json:"name"`
+	// OriginalName is the context's name in its kubeconfig file, and Path is that file.
+	// kubectl and changes to the file need these. Both are empty if there is no file.
+	OriginalName string `json:"originalName"`
+	Path         string `json:"path"`
+
 	KubeContext *api.Context           `json:"kubeContext"`
 	Cluster     *api.Cluster           `json:"cluster"`
 	AuthInfo    *api.AuthInfo          `json:"authInfo"`
@@ -175,6 +182,25 @@ func (c *Context) RESTConfig() (*rest.Config, error) {
 	return clientConfig.ClientConfig()
 }
 
+// RealName returns the name kubectl knows the context by.
+func (c *Context) RealName() string {
+	if c.OriginalName != "" {
+		return c.OriginalName
+	}
+
+	return c.Name
+}
+
+// KubectlArgs returns the options that make kubectl use this context.
+func (c *Context) KubectlArgs() []string {
+	args := []string{"--context", c.RealName()}
+	if c.Path != "" {
+		args = append(args, "--kubeconfig", c.Path)
+	}
+
+	return args
+}
+
 // ProxyRequest proxies the given request to the cluster.
 func (c *Context) ProxyRequest(writer http.ResponseWriter, request *http.Request) error {
 	if c.proxy == nil {
@@ -258,9 +284,19 @@ func LoadContextsFromFile(kubeConfigPath string, source int) ([]Context, []Conte
 		return nil, nil, fmt.Errorf("error reading kubeconfig file: %v", err)
 	}
 
+	path, err := filepath.Abs(kubeConfigPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("error finding kubeconfig file: %v", err)
+	}
+
 	skipProxySetup := source != KubeConfig
 
-	return loadContextsFromData(data, source, skipProxySetup)
+	contexts, contextErrors, err := loadContextsFromData(data, source, skipProxySetup)
+	for i := range contexts {
+		contexts[i].Path = path
+	}
+
+	return contexts, contextErrors, err
 }
 
 // LoadContextsFromBase64String loads contexts from a base64 encoded kubeconfig string.
@@ -279,10 +315,14 @@ func LoadContextsFromBase64String(kubeConfig string, source int) ([]Context, []C
 }
 
 // LoadContextsFromMultipleFiles loads contexts from the given kubeconfig files.
+// When files in the user's own KUBECONFIG share a context name, only the first is
+// loaded, because kubectl ignores the others.
 func LoadContextsFromMultipleFiles(kubeConfigs string, source int) ([]Context, []ContextLoadError, error) {
 	var contexts []Context
 
 	var contextErrors []ContextLoadError
+
+	seen := map[string]bool{}
 
 	kubeConfigPaths := splitKubeConfigPath(kubeConfigs)
 	for _, kubeConfigPath := range kubeConfigPaths {
@@ -291,7 +331,15 @@ func LoadContextsFromMultipleFiles(kubeConfigs string, source int) ([]Context, [
 			return nil, nil, err
 		}
 
-		contexts = append(contexts, kubeConfigContexts...)
+		for _, context := range kubeConfigContexts {
+			if source == KubeConfig && seen[context.OriginalName] {
+				continue
+			}
+
+			seen[context.OriginalName] = true
+			contexts = append(contexts, context)
+		}
+
 		contextErrors = append(contextErrors, errs...)
 	}
 
@@ -712,15 +760,13 @@ func convertToContext(contextName string, clientConfig *api.Config, source int, 
 
 	authInfo := clientConfig.AuthInfos[context.AuthInfo]
 
-	// Make contextName DNS friendly.
-	contextName = makeDNSFriendly(contextName)
-
 	newContext := Context{
-		Name:        contextName,
-		KubeContext: context,
-		Cluster:     cluster,
-		AuthInfo:    authInfo,
-		Source:      source,
+		Name:         makeDNSFriendly(contextName),
+		OriginalName: contextName,
+		KubeContext:  context,
+		Cluster:      cluster,
+		AuthInfo:     authInfo,
+		Source:       source,
 	}
 
 	if !skipProxySetup {
@@ -748,14 +794,12 @@ func LoadContextsFromAPIConfig(config *api.Config, skipProxySetup bool) ([]Conte
 		// Note: nil authInfo is valid as authInfo can be provided by token.
 		authInfo := config.AuthInfos[context.AuthInfo]
 
-		// Make contextName DNS friendly.
-		contextName = makeDNSFriendly(contextName)
-
 		context := Context{
-			Name:        contextName,
-			KubeContext: context,
-			Cluster:     cluster,
-			AuthInfo:    authInfo,
+			Name:         makeDNSFriendly(contextName),
+			OriginalName: contextName,
+			KubeContext:  context,
+			Cluster:      cluster,
+			AuthInfo:     authInfo,
 		}
 
 		if !skipProxySetup {

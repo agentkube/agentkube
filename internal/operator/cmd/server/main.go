@@ -43,7 +43,14 @@ func main() {
 	// Initialize context store
 	contextStore := kubeconfig.NewContextStore()
 
-	// Load .agentkube kubeconfig
+	settings := readSettings()
+
+	err = handlers.UseSavedContextNames(contextStore, settings.Kubeconfig.ExternalPaths)
+	if err != nil {
+		logger.Log(logger.LevelError, nil, err, "reading saved context names")
+	}
+
+	// Load the user's own kubeconfig
 	if cfg.KubeConfigPath != "" {
 		logger.Log(logger.LevelInfo, map[string]string{"kubeconfig": cfg.KubeConfigPath}, nil, "Loading kubeconfig")
 
@@ -55,34 +62,24 @@ func main() {
 		go kubeconfig.LoadAndWatchFiles(contextStore, cfg.KubeConfigPath, kubeconfig.KubeConfig)
 	}
 
-	// Load external paths from settings and initialize vulnerability scanner
-	homeDir, err := os.UserHomeDir()
-	if err == nil {
-		settingsPath := filepath.Join(homeDir, ".agentkube", "settings.json")
-		if data, err := os.ReadFile(settingsPath); err == nil {
-			var settings Settings
-			if json.Unmarshal(data, &settings) == nil {
-				for _, externalPath := range settings.Kubeconfig.ExternalPaths {
-					logger.Log(logger.LevelInfo, map[string]string{"external_path": externalPath}, nil, "Loading external kubeconfig")
+	for _, externalPath := range settings.Kubeconfig.ExternalPaths {
+		logger.Log(logger.LevelInfo, map[string]string{"external_path": externalPath}, nil, "Loading external kubeconfig")
 
-					err := kubeconfig.LoadAndStoreKubeConfigs(contextStore, externalPath, kubeconfig.DynamicCluster)
-					if err != nil {
-						logger.Log(logger.LevelError, map[string]string{"external_path": externalPath}, err, "loading external kubeconfig")
-					}
-
-					go kubeconfig.LoadAndWatchFiles(contextStore, externalPath, kubeconfig.DynamicCluster)
-				}
-
-				// Initialize vulnerability scanner if enabled
-				if settings.ImageScans.Enable {
-					logger.Log(logger.LevelInfo, nil, nil, "Initializing vulnerability scanner")
-					vul.ImgScanner = vul.NewImageScanner(settings.ImageScans, slog.Default())
-					go func() {
-						vul.ImgScanner.Init("agentkube", "1.0.0")
-					}()
-				}
-			}
+		err := kubeconfig.LoadAndStoreKubeConfigs(contextStore, externalPath, kubeconfig.DynamicCluster)
+		if err != nil {
+			logger.Log(logger.LevelError, map[string]string{"external_path": externalPath}, err, "loading external kubeconfig")
 		}
+
+		go kubeconfig.LoadAndWatchFiles(contextStore, externalPath, kubeconfig.DynamicCluster)
+	}
+
+	// Initialize vulnerability scanner if enabled
+	if settings.ImageScans.Enable {
+		logger.Log(logger.LevelInfo, nil, nil, "Initializing vulnerability scanner")
+		vul.ImgScanner = vul.NewImageScanner(settings.ImageScans, slog.Default())
+		go func() {
+			vul.ImgScanner.Init("agentkube", "1.0.0")
+		}()
 	}
 
 	// Load uploaded/dynamic kubeconfigs from persistent storage
@@ -199,4 +196,27 @@ func main() {
 	} else {
 		logger.Log(logger.LevelInfo, nil, nil, "Server gracefully stopped")
 	}
+}
+
+// readSettings reads ~/.agentkube/settings.json. Without it, or if it cannot be read,
+// the operator starts with no imported files and no scanner.
+func readSettings() Settings {
+	var settings Settings
+
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return settings
+	}
+
+	data, err := os.ReadFile(filepath.Join(homeDir, ".agentkube", "settings.json"))
+	if err != nil {
+		return settings
+	}
+
+	if err := json.Unmarshal(data, &settings); err != nil {
+		logger.Log(logger.LevelError, nil, err, "reading settings")
+		return Settings{}
+	}
+
+	return settings
 }

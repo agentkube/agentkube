@@ -20,6 +20,7 @@ func SetupRouter(cfg config.Config, kubeConfigStore kubeconfig.ContextStore, cac
 
 	// Initialize WebSocket handler
 	handlers.InitializeWebSocketHandler(kubeConfigStore, cfg)
+	handlers.InitializeCommandExecutor(kubeConfigStore)
 	// Initialize Helm handler
 	helmHandler := handlers.NewHelmHandler(kubeConfigStore, cacheSvc)
 	// Initialize Vulnerability handler

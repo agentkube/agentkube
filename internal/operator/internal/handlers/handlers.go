@@ -19,7 +19,6 @@ import (
 	"github.com/agentkube/operator/pkg/kubeconfig"
 	"github.com/agentkube/operator/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // WebSocketHandler is the shared multiplexer instance
@@ -126,13 +125,6 @@ func ProxyHandler(c *gin.Context) {
 
 // KubectlHandler handles requests to execute kubectl commands in a specific cluster
 func KubectlHandler(c *gin.Context) {
-
-	// if cmdExecutor == nil {
-	//  logger.Log(logger.LevelError, nil, nil, "Command executor not initialized")
-	//  c.JSON(http.StatusInternalServerError, gin.H{"error": "Command executor not initialized"})
-	//  return
-	// }
-
 	// Get cluster name directly from the URL path parameter
 	clusterName := c.Param("clusterName")
 	if clusterName == "" {
@@ -390,7 +382,7 @@ func DeleteContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 		}
 
 		// Step 1: Check if context exists
-		_, err := kubeConfigStore.GetContext(contextName)
+		context, err := kubeConfigStore.GetContext(contextName)
 		if err != nil {
 			c.JSON(http.StatusNotFound, ContextDeleteResponse{
 				Success:     false,
@@ -400,27 +392,16 @@ func DeleteContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 			return
 		}
 
-		// Step 2: Identify context source
-		contextSource, err := identifyContextSource(contextName, kubeConfigStore)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, ContextDeleteResponse{
-				Success:     false,
-				Message:     "Failed to identify context source: " + err.Error(),
-				ContextName: contextName,
-			})
-			return
-		}
-
-		// Step 3: Delete based on source type
+		// Step 2: Delete based on source type
 		var response ContextDeleteResponse
 		response.ContextName = contextName
 		response.Success = true
 
-		switch contextSource {
+		switch contextSource(context) {
 		case SystemContext:
 			if deleteRequest.AllowSystemKubeconfigDeletion {
-				// Aggressive deletion - also remove from ~/.kube/config
-				err = deleteSystemContextAggressive(contextName, kubeConfigStore)
+				// Aggressive deletion - also remove from the kubeconfig file
+				err = deleteSystemContextAggressive(context, kubeConfigStore)
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, ContextDeleteResponse{
 						Success:     false,
@@ -435,7 +416,7 @@ func DeleteContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 				response.Message = fmt.Sprintf("Context '%s' deleted completely from system and Agentkube", contextName)
 			} else {
 				// Safe deletion - only from Agentkube
-				err = deleteSystemContext(contextName, kubeConfigStore)
+				err = kubeConfigStore.RemoveContext(contextName)
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, ContextDeleteResponse{
 						Success:     false,
@@ -448,11 +429,11 @@ func DeleteContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 
 				response.Source = "system"
 				response.Message = fmt.Sprintf("Context '%s' deleted successfully from Agentkube", contextName)
-				response.Warning = "Context removed from Agentkube. It still exists in ~/.kube/config — remove manually if you want it gone system-wide."
+				response.Warning = "Context removed from Agentkube. It still exists in " + context.Path + " — remove manually if you want it gone system-wide."
 			}
 
 		case ImportedContext:
-			err = deleteImportedContext(contextName, kubeConfigStore)
+			message, err := deleteImportedContext(context, kubeConfigStore)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, ContextDeleteResponse{
 					Success:     false,
@@ -464,7 +445,7 @@ func DeleteContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 			}
 
 			response.Source = "imported"
-			response.Message = fmt.Sprintf("Context '%s' deleted successfully", contextName)
+			response.Message = message
 		}
 
 		c.JSON(http.StatusOK, response)
@@ -503,7 +484,7 @@ func RenameContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 		}
 
 		// Check if old context exists
-		_, err := kubeConfigStore.GetContext(oldName)
+		context, err := kubeConfigStore.GetContext(oldName)
 		if err != nil {
 			c.JSON(http.StatusNotFound, ContextRenameResponse{
 				Success: false,
@@ -513,26 +494,15 @@ func RenameContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 			return
 		}
 
-		// Identify context source
-		contextSource, err := identifyContextSource(oldName, kubeConfigStore)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, ContextRenameResponse{
-				Success: false,
-				Message: "Failed to identify context source: " + err.Error(),
-				OldName: oldName,
-			})
-			return
-		}
-
-		// Rename based on source type (both are aggressive)
+		// Rename based on source type
 		var response ContextRenameResponse
 		response.OldName = oldName
 		response.NewName = request.Name
 		response.Success = true
 
-		switch contextSource {
+		switch contextSource(context) {
 		case SystemContext:
-			err = renameSystemContextAggressive(oldName, request.Name, kubeConfigStore)
+			newName, err := renameSystemContext(context, request.Name, kubeConfigStore)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, ContextRenameResponse{
 					Success: false,
@@ -544,10 +514,11 @@ func RenameContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 			}
 
 			response.Source = "system"
-			response.Message = fmt.Sprintf("Context renamed from '%s' to '%s' in all locations including ~/.kube/config", oldName, request.Name)
+			response.NewName = newName
+			response.Message = fmt.Sprintf("Context renamed from '%s' to '%s' in Agentkube and in %s", oldName, newName, context.Path)
 
 		case ImportedContext:
-			err = renameImportedContext(oldName, request.Name, kubeConfigStore)
+			err = kubeConfigStore.RenameContext(oldName, request.Name)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, ContextRenameResponse{
 					Success: false,
@@ -559,310 +530,11 @@ func RenameContextHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 			}
 
 			response.Source = "imported"
-			response.Message = fmt.Sprintf("Context renamed from '%s' to '%s' in all locations", oldName, request.Name)
+			response.Message = fmt.Sprintf("Context renamed from '%s' to '%s' in Agentkube. Its file is not changed.", oldName, request.Name)
 		}
 
 		c.JSON(http.StatusOK, response)
 	}
-}
-
-// Helper functions
-
-// validateNewContextName validates if the new context name is valid and available
-func validateNewContextName(newName string, kubeConfigStore kubeconfig.ContextStore) error {
-	// Check if name is empty
-	if strings.TrimSpace(newName) == "" {
-		return fmt.Errorf("new context name cannot be empty")
-	}
-
-	// Check for invalid characters
-	if strings.Contains(newName, " ") || strings.Contains(newName, "/") || strings.Contains(newName, "\\") {
-		return fmt.Errorf("context name contains invalid characters (spaces, slashes not allowed)")
-	}
-
-	// Check if name already exists
-	_, err := kubeConfigStore.GetContext(newName)
-	if err == nil {
-		return fmt.Errorf("context name already exists")
-	}
-
-	return nil
-}
-
-// identifyContextSource determines if a context is from system or imported source
-func identifyContextSource(contextName string, kubeConfigStore kubeconfig.ContextStore) (ContextSource, error) {
-	context, err := kubeConfigStore.GetContext(contextName)
-	if err != nil {
-		return 0, err
-	}
-
-	if context.Source == kubeconfig.DynamicCluster {
-		return ImportedContext, nil
-	}
-	return SystemContext, nil
-}
-
-// deleteSystemContext removes a system context (safer - only from memory/persistence)
-func deleteSystemContext(contextName string, kubeConfigStore kubeconfig.ContextStore) error {
-	// Remove from memory
-	err := kubeConfigStore.RemoveContext(contextName)
-	if err != nil {
-		return fmt.Errorf("failed to remove context from store: %v", err)
-	}
-
-	// Remove from persistence file (~/.agentkube/kubeconfig/config)
-	persistenceFile, err := defaultKubeConfigPersistenceFile()
-	if err != nil {
-		return err
-	}
-
-	// Check if persistence file exists
-	if _, err := os.Stat(persistenceFile); err == nil {
-		err = kubeconfig.RemoveContextFromFile(contextName, persistenceFile)
-		if err != nil {
-			// Log warning but don't fail - context might not be in persistence
-			logger.Log(logger.LevelWarn, map[string]string{"contextName": contextName}, err, "failed to remove from persistence file")
-		}
-	}
-
-	return nil
-}
-
-// deleteSystemContextAggressive removes a system context from system files too (Lens-style)
-func deleteSystemContextAggressive(contextName string, kubeConfigStore kubeconfig.ContextStore) error {
-	// First do the safe deletion (memory + persistence)
-	err := deleteSystemContext(contextName, kubeConfigStore)
-	if err != nil {
-		return err
-	}
-
-	// Also remove from system kubeconfig file (~/.kube/config)
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("failed to get user home directory: %v", err)
-	}
-
-	systemKubeconfigPath := filepath.Join(homeDir, ".kube", "config")
-	if _, err := os.Stat(systemKubeconfigPath); err == nil {
-		err = kubeconfig.RemoveContextFromFile(contextName, systemKubeconfigPath)
-		if err != nil {
-			logger.Log(logger.LevelWarn, map[string]string{"contextName": contextName}, err, "failed to remove from system kubeconfig")
-			return fmt.Errorf("failed to remove context from system kubeconfig: %v", err)
-		}
-		logger.Log(logger.LevelInfo, map[string]string{"contextName": contextName}, nil, "Removed context from system kubeconfig")
-	}
-
-	return nil
-}
-
-// renameSystemContextAggressive renames a system context aggressively (including ~/.kube/config)
-func renameSystemContextAggressive(oldName, newName string, kubeConfigStore kubeconfig.ContextStore) error {
-	// Get the existing context
-	context, err := kubeConfigStore.GetContext(oldName)
-	if err != nil {
-		return fmt.Errorf("failed to get context: %v", err)
-	}
-
-	// Create a copy with new name
-	newContext := *context
-	newContext.Name = newName
-
-	// Step 1: Add new context to memory store
-	err = kubeConfigStore.AddContext(&newContext)
-	if err != nil {
-		return fmt.Errorf("failed to add renamed context to store: %v", err)
-	}
-
-	// Step 2: Remove old context from memory store
-	err = kubeConfigStore.RemoveContext(oldName)
-	if err != nil {
-		// Rollback: remove the new context we just added
-		kubeConfigStore.RemoveContext(newName)
-		return fmt.Errorf("failed to remove old context from store: %v", err)
-	}
-
-	// Step 3: Update persistence file (~/.agentkube/kubeconfig/config)
-	persistenceFile, err := defaultKubeConfigPersistenceFile()
-	if err != nil {
-		return fmt.Errorf("failed to get persistence file path: %v", err)
-	}
-
-	if _, err := os.Stat(persistenceFile); err == nil {
-		err = kubeconfig.RenameContextInFile(oldName, newName, persistenceFile)
-		if err != nil {
-			logger.Log(logger.LevelWarn, map[string]string{"oldName": oldName, "newName": newName}, err, "failed to rename in persistence file")
-		}
-	}
-
-	// Step 4: AGGRESSIVE - Update system kubeconfig file (~/.kube/config)
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("failed to get user home directory: %v", err)
-	}
-
-	systemKubeconfigPath := filepath.Join(homeDir, ".kube", "config")
-	if _, err := os.Stat(systemKubeconfigPath); err == nil {
-		err = kubeconfig.RenameContextInFile(oldName, newName, systemKubeconfigPath)
-		if err != nil {
-			logger.Log(logger.LevelError, map[string]string{"oldName": oldName, "newName": newName}, err, "failed to rename in system kubeconfig")
-			return fmt.Errorf("failed to rename context in system kubeconfig: %v", err)
-		}
-		logger.Log(logger.LevelInfo, map[string]string{"oldName": oldName, "newName": newName}, nil, "Successfully renamed context in system kubeconfig")
-	}
-
-	return nil
-}
-
-// deleteImportedContext removes an imported context (full cleanup)
-func deleteImportedContext(contextName string, kubeConfigStore kubeconfig.ContextStore) error {
-	// Remove from memory
-	logger.Log(logger.LevelInfo, map[string]string{"contextName": contextName}, nil, "About to remove context from memory store")
-
-	// Get all contexts before deletion for debugging
-	allContextsBefore, _ := kubeConfigStore.GetContexts()
-	logger.Log(logger.LevelInfo, map[string]string{"contextName": contextName, "totalContextsBefore": fmt.Sprintf("%d", len(allContextsBefore))}, nil, "Context count before deletion")
-
-	err := kubeConfigStore.RemoveContext(contextName)
-	if err != nil {
-		return fmt.Errorf("failed to remove context from store: %v", err)
-	}
-
-	// Get all contexts after deletion for debugging
-	allContextsAfter, _ := kubeConfigStore.GetContexts()
-	logger.Log(logger.LevelInfo, map[string]string{"contextName": contextName, "totalContextsAfter": fmt.Sprintf("%d", len(allContextsAfter))}, nil, "Context count after deletion")
-
-	// Remove from persistence file
-	persistenceFile, err := defaultKubeConfigPersistenceFile()
-	if err != nil {
-		return err
-	}
-
-	if _, err := os.Stat(persistenceFile); err == nil {
-		logger.Log(logger.LevelInfo, map[string]string{"contextName": contextName, "persistenceFile": persistenceFile}, nil, "Removing context from persistence file")
-		err = kubeconfig.RemoveContextFromFile(contextName, persistenceFile)
-		if err != nil {
-			logger.Log(logger.LevelWarn, map[string]string{"contextName": contextName}, err, "failed to remove from persistence file")
-		} else {
-			logger.Log(logger.LevelInfo, map[string]string{"contextName": contextName}, nil, "Successfully removed from persistence file")
-		}
-	}
-
-	// Find and clean up source directory
-	err = cleanupImportedContextFiles(contextName)
-	if err != nil {
-		logger.Log(logger.LevelWarn, map[string]string{"contextName": contextName}, err, "failed to cleanup imported context files")
-	}
-
-	return nil
-}
-
-// cleanupImportedContextFiles removes context files from ~/.agentkube directories
-func cleanupImportedContextFiles(contextName string) error {
-	kubeconfigDir, err := getAgentKubeConfigDir()
-	if err != nil {
-		return err
-	}
-
-	// Look for the context in config directories
-	entries, err := os.ReadDir(kubeconfigDir)
-	if err != nil {
-		return fmt.Errorf("failed to read kubeconfig directory: %v", err)
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), "config_") {
-			configPath := filepath.Join(kubeconfigDir, entry.Name(), "config")
-			if _, err := os.Stat(configPath); err == nil {
-				if contextExistsInFile(configPath, contextName) {
-					// Check if this is the only context in the file
-					config, err := clientcmd.LoadFromFile(configPath)
-					if err != nil {
-						continue
-					}
-
-					if len(config.Contexts) == 1 {
-						// Delete entire directory
-						logger.Log(logger.LevelInfo, map[string]string{"directory": filepath.Dir(configPath)}, nil, "Removing kubeconfig directory")
-
-						// Also remove from settings.json externalPaths
-						err = removeExternalPathFromSettings(configPath)
-						if err != nil {
-							logger.Log(logger.LevelWarn, map[string]string{"configPath": configPath}, err, "Failed to remove path from settings.json")
-							// Continue with directory removal even if settings update fails
-						}
-
-						return os.RemoveAll(filepath.Dir(configPath))
-					} else {
-						// Remove just this context from the file
-						logger.Log(logger.LevelInfo, map[string]string{"contextName": contextName, "configPath": configPath}, nil, "Removing context from config file")
-						return kubeconfig.RemoveContextFromFile(contextName, configPath)
-					}
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
-// renameImportedContextMemoryOnly renames an imported context (MEMORY ONLY - NO FILE OPERATIONS)
-func renameImportedContextMemoryOnly(oldName, newName string, kubeConfigStore kubeconfig.ContextStore) error {
-	logger.Log(logger.LevelInfo, map[string]string{"oldName": oldName, "newName": newName}, nil, "MEMORY-ONLY rename started")
-
-	// Get the existing context
-	context, err := kubeConfigStore.GetContext(oldName)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{"oldName": oldName}, err, "Context not found in store")
-		return fmt.Errorf("failed to get context: %v", err)
-	}
-
-	logger.Log(logger.LevelInfo, map[string]string{"oldName": oldName}, nil, "Found context in memory store")
-
-	// Create a copy with new name
-	newContext := *context
-	newContext.Name = newName
-
-	logger.Log(logger.LevelInfo, map[string]string{"oldName": oldName, "newName": newName}, nil, "Created context copy with new name")
-
-	// ONLY MEMORY OPERATIONS - NO FILE OPERATIONS AT ALL
-
-	// Step 1: Add new context to memory store
-	logger.Log(logger.LevelInfo, map[string]string{"newName": newName}, nil, "Adding new context to memory store")
-	err = kubeConfigStore.AddContext(&newContext)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{"newName": newName}, err, "Failed to add new context to store")
-		return fmt.Errorf("failed to add renamed context to store: %v", err)
-	}
-	logger.Log(logger.LevelInfo, map[string]string{"newName": newName}, nil, "Successfully added new context to memory store")
-
-	// Step 2: Remove old context from memory store
-	logger.Log(logger.LevelInfo, map[string]string{"oldName": oldName}, nil, "Removing old context from memory store")
-	err = kubeConfigStore.RemoveContext(oldName)
-	if err != nil {
-		logger.Log(logger.LevelError, map[string]string{"oldName": oldName}, err, "Failed to remove old context - attempting rollback")
-		// Rollback: remove the new context we just added
-		rollbackErr := kubeConfigStore.RemoveContext(newName)
-		if rollbackErr != nil {
-			logger.Log(logger.LevelError, map[string]string{"newName": newName}, rollbackErr, "Rollback failed")
-		}
-		return fmt.Errorf("failed to remove old context from store: %v", err)
-	}
-	logger.Log(logger.LevelInfo, map[string]string{"oldName": oldName}, nil, "Successfully removed old context from memory store")
-
-	// COMPLETELY SKIP ALL FILE OPERATIONS:
-	// - NO persistence file updates
-	// - NO source file updates
-	// - NO system kubeconfig updates
-
-	logger.Log(logger.LevelInfo, map[string]string{"oldName": oldName, "newName": newName}, nil, "MEMORY-ONLY rename completed successfully (skipped all file operations)")
-
-	return nil
-}
-
-// renameImportedContext renames an imported context (full update including source files)
-func renameImportedContext(oldName, newName string, kubeConfigStore kubeconfig.ContextStore) error {
-	// Use the memory-only version for testing
-	return renameImportedContextMemoryOnly(oldName, newName, kubeConfigStore)
 }
 
 // removeExternalPathFromSettings removes a path from ~/.agentkube/settings.json externalPaths array
@@ -953,320 +625,6 @@ func readFileContent(file multipart.File) (string, error) {
 		return "", err
 	}
 	return string(content), nil
-}
-
-func processKubeconfigContent(content, sourceName string, ttlHours int, kubeConfigStore kubeconfig.ContextStore) KubeconfigUploadResponse {
-	// Save the kubeconfig file using existing infrastructure
-	savedFilePath, err := saveKubeconfigUsingExistingInfra(content, sourceName)
-	if err != nil {
-		return KubeconfigUploadResponse{
-			Success: false,
-			Message: fmt.Sprintf("Failed to save kubeconfig file: %v", err),
-		}
-	}
-
-	// Load contexts from the saved file using existing infrastructure
-	contexts, contextErrors, err := kubeconfig.LoadContextsFromFile(
-		savedFilePath,
-		kubeconfig.DynamicCluster,
-	)
-
-	if err != nil {
-		// Clean up the saved file if loading fails
-		os.Remove(savedFilePath)
-		return KubeconfigUploadResponse{
-			Success: false,
-			Message: fmt.Sprintf("Failed to load contexts from kubeconfig: %v", err),
-		}
-	}
-
-	var successfulContexts []string
-	var errors []string
-
-	// Add contexts to store
-	for _, ctx := range contexts {
-		// Prefix context name with source name to avoid conflicts
-		originalName := ctx.Name
-		ctx.Name = fmt.Sprintf("%s-%s", sourceName, ctx.Name)
-
-		var addErr error
-		if ttlHours > 0 {
-			ttl := time.Duration(ttlHours) * time.Hour
-			addErr = kubeConfigStore.AddContextWithKeyAndTTL(&ctx, ctx.Name, ttl)
-		} else {
-			addErr = kubeConfigStore.AddContext(&ctx)
-		}
-
-		if addErr != nil {
-			errors = append(errors, fmt.Sprintf("Failed to add context '%s': %v", originalName, addErr))
-		} else {
-			successfulContexts = append(successfulContexts, ctx.Name)
-		}
-	}
-
-	// Add context errors to the error list
-	for _, contextErr := range contextErrors {
-		errors = append(errors, fmt.Sprintf("Context '%s': %v", contextErr.ContextName, contextErr.Error))
-	}
-
-	success := len(successfulContexts) > 0
-	message := fmt.Sprintf("Added %d context(s), saved to %s", len(successfulContexts), savedFilePath)
-
-	if len(errors) > 0 {
-		if success {
-			message += fmt.Sprintf(" with %d error(s)", len(errors))
-		} else {
-			message = "Failed to add any contexts"
-			// Clean up the saved file if no contexts were added
-			os.Remove(savedFilePath)
-		}
-	}
-
-	return KubeconfigUploadResponse{
-		Success:       success,
-		Message:       message,
-		ContextsAdded: successfulContexts,
-		Errors:        errors,
-		FilePath:      savedFilePath,
-	}
-}
-
-func getAgentKubeConfigDir() (string, error) {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to get user home directory: %v", err)
-	}
-
-	kubeconfigDir := filepath.Join(homeDir, ".agentkube", "kubeconfig")
-
-	// Create directory with proper permissions if it doesn't exist
-	err = os.MkdirAll(kubeconfigDir, 0700)
-	if err != nil {
-		return "", fmt.Errorf("failed to create kubeconfig directory: %v", err)
-	}
-
-	return kubeconfigDir, nil
-}
-
-func saveKubeconfigUsingExistingInfra(content, sourceName string) (string, error) {
-	kubeconfigDir, err := getAgentKubeConfigDir()
-	if err != nil {
-		return "", err
-	}
-
-	// Parse the kubeconfig content to get clientcmdapi.Config
-	config, err := clientcmd.Load([]byte(content))
-	if err != nil {
-		return "", fmt.Errorf("failed to parse kubeconfig: %v", err)
-	}
-
-	// Create a subdirectory for this specific source
-	timestamp := time.Now().Format("20060102_150405")
-	sourceDirName := fmt.Sprintf("config_%s_%s", cleanFileName(sourceName), timestamp)
-	sourceDir := filepath.Join(kubeconfigDir, sourceDirName)
-
-	err = os.MkdirAll(sourceDir, 0700)
-	if err != nil {
-		return "", fmt.Errorf("failed to create source directory: %v", err)
-	}
-
-	// Use your existing WriteToFile function
-	err = kubeconfig.WriteToFile(*config, sourceDir)
-	if err != nil {
-		// Clean up the directory if write fails
-		os.RemoveAll(sourceDir)
-		return "", fmt.Errorf("failed to write kubeconfig file: %v", err)
-	}
-
-	// Also save to main persistence file for compatibility
-	persistenceFile, err := defaultKubeConfigPersistenceFile()
-	if err == nil {
-		persistenceDir := filepath.Dir(persistenceFile)
-		err = kubeconfig.WriteToFile(*config, persistenceDir)
-		if err != nil {
-			logger.Log(logger.LevelError, nil, err, "failed to save to main persistence file")
-		}
-	}
-
-	// Return the path to the written config file
-	configPath := filepath.Join(sourceDir, "config")
-	return configPath, nil
-}
-
-// cleanFileName removes invalid characters from filename
-func cleanFileName(name string) string {
-	name = strings.ReplaceAll(name, " ", "_")
-	name = strings.ReplaceAll(name, "/", "_")
-	name = strings.ReplaceAll(name, "\\", "_")
-	name = strings.ReplaceAll(name, ":", "_")
-	name = strings.ReplaceAll(name, "*", "_")
-	name = strings.ReplaceAll(name, "?", "_")
-	name = strings.ReplaceAll(name, "\"", "_")
-	name = strings.ReplaceAll(name, "<", "_")
-	name = strings.ReplaceAll(name, ">", "_")
-	name = strings.ReplaceAll(name, "|", "_")
-	return name
-}
-
-// RemoveUploadedContext removes a context and cleans up the file if needed
-func RemoveUploadedContext(contextName string, kubeConfigStore kubeconfig.ContextStore) error {
-	// Remove from in-memory store first
-	err := kubeConfigStore.RemoveContext(contextName)
-	if err != nil {
-		return fmt.Errorf("failed to remove context from store: %v", err)
-	}
-
-	// Find and clean up the file from .agentkube directory
-	kubeconfigDir, err := getAgentKubeConfigDir()
-	if err != nil {
-		return err
-	}
-
-	// Look for config files in subdirectories that contain this context
-	entries, err := os.ReadDir(kubeconfigDir)
-	if err != nil {
-		return fmt.Errorf("failed to read kubeconfig directory: %v", err)
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			configPath := filepath.Join(kubeconfigDir, entry.Name(), "config")
-			if _, err := os.Stat(configPath); err == nil {
-				// Check if this config file contains the context
-				if contextExistsInFile(configPath, contextName) {
-					// Try to remove the context from this file
-					err = kubeconfig.RemoveContextFromFile(contextName, configPath)
-					if err == nil {
-						// Check if file is now empty of contexts, if so remove the entire directory
-						if isEmpty, _ := isConfigFileEmpty(configPath); isEmpty {
-							err = os.RemoveAll(filepath.Dir(configPath))
-							if err == nil {
-								logger.Log(logger.LevelInfo,
-									map[string]string{"directory": filepath.Dir(configPath)},
-									nil, "Removed empty kubeconfig directory")
-							}
-						}
-						break
-					}
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
-// Helper function to check if context exists in file
-// This function handles both exact matches and prefixed context names
-func contextExistsInFile(configPath, contextName string) bool {
-	config, err := clientcmd.LoadFromFile(configPath)
-	if err != nil {
-		return false
-	}
-
-	// First, try exact match
-	if _, exists := config.Contexts[contextName]; exists {
-		return true
-	}
-
-	// If no exact match, check for prefixed contexts
-	// During upload, contexts are prefixed with sourceName-contextName
-	for existingContextName := range config.Contexts {
-		// Check if the existing context name ends with our target context name
-		// and has a prefix pattern (contains a dash separator)
-		if strings.Contains(existingContextName, "-") {
-			parts := strings.SplitN(existingContextName, "-", 2)
-			if len(parts) == 2 && parts[1] == contextName {
-				return true
-			}
-		}
-
-		// Also check if our contextName is actually the prefixed version
-		// and the file contains the base name
-		if strings.Contains(contextName, "-") {
-			parts := strings.SplitN(contextName, "-", 2)
-			if len(parts) == 2 && existingContextName == parts[1] {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-// Helper function to check if config file is empty of contexts
-func isConfigFileEmpty(configPath string) (bool, error) {
-	config, err := clientcmd.LoadFromFile(configPath)
-	if err != nil {
-		return false, err
-	}
-
-	return len(config.Contexts) == 0, nil
-}
-
-// ListUploadedKubeconfigs lists all saved kubeconfig directories
-func ListUploadedKubeconfigs() ([]string, error) {
-	kubeconfigDir, err := getAgentKubeConfigDir()
-	if err != nil {
-		return nil, err
-	}
-
-	entries, err := os.ReadDir(kubeconfigDir)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read kubeconfig directory: %v", err)
-	}
-
-	var configs []string
-	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), "config_") {
-			configPath := filepath.Join(kubeconfigDir, entry.Name(), "config")
-			if _, err := os.Stat(configPath); err == nil {
-				configs = append(configs, configPath)
-			}
-		}
-	}
-
-	return configs, nil
-}
-
-func defaultKubeConfigPersistenceFile() (string, error) {
-	kubeConfigDir, err := getAgentKubeConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(kubeConfigDir, "config"), nil
-}
-
-func LoadUploadedKubeconfigs(kubeConfigStore kubeconfig.ContextStore) error {
-	// Load from main persistence file
-	persistenceFile, err := defaultKubeConfigPersistenceFile()
-	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "getting default kubeconfig persistence file")
-	} else {
-		// Only load if file exists
-		if _, err := os.Stat(persistenceFile); err == nil {
-			err = kubeconfig.LoadAndStoreKubeConfigs(kubeConfigStore, persistenceFile, kubeconfig.DynamicCluster)
-			if err != nil {
-				logger.Log(logger.LevelError, nil, err, "loading dynamic kubeconfig from persistence file")
-			}
-		}
-	}
-
-	// Load from individual uploaded configs
-	configs, err := ListUploadedKubeconfigs()
-	if err != nil {
-		logger.Log(logger.LevelError, nil, err, "listing uploaded kubeconfigs")
-		return err
-	}
-
-	for _, configPath := range configs {
-		err = kubeconfig.LoadAndStoreKubeConfigs(kubeConfigStore, configPath, kubeconfig.DynamicCluster)
-		if err != nil {
-			logger.Log(logger.LevelError, map[string]string{"configPath": configPath}, err, "loading uploaded kubeconfig")
-		}
-	}
-
-	return nil
 }
 
 func AddKubeconfigPathHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFunc {

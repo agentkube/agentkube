@@ -129,29 +129,28 @@ func syncContexts(kubeConfigStore ContextStore, paths string, source int) error 
 		return fmt.Errorf("error getting existing contexts: %v", err)
 	}
 
-	// Find and remove contexts that no longer exist in the kubeconfig
-	// but only for contexts that came from the same source
+	// Find and remove contexts that are gone from these files. Contexts from
+	// other files are left alone, even when they came in the same way.
+	stillThere := map[origin]bool{}
+	for _, newCtx := range newContexts {
+		stillThere[newCtx.origin()] = true
+	}
+
+	read := map[string]bool{}
+	for _, path := range splitKubeConfigPath(paths) {
+		if path, err := filepath.Abs(path); err == nil {
+			read[path] = true
+		}
+	}
+
 	for _, existingCtx := range existingContexts {
-		// Skip contexts from different sources - only sync contexts that match the current source
-		if existingCtx.Source != source {
+		if existingCtx.Source != source || !read[existingCtx.Path] || stillThere[existingCtx.origin()] {
 			continue
 		}
 
-		found := false
-
-		for _, newCtx := range newContexts {
-			if existingCtx.Name == newCtx.Name {
-				found = true
-
-				break
-			}
-		}
-
-		if !found {
-			err := kubeConfigStore.RemoveContext(existingCtx.Name)
-			if err != nil {
-				logger.Log(logger.LevelError, nil, err, "error removing context")
-			}
+		err := kubeConfigStore.RemoveContext(existingCtx.Name)
+		if err != nil {
+			logger.Log(logger.LevelError, nil, err, "error removing context")
 		}
 	}
 

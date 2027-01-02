@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -107,15 +108,18 @@ func ExternalShellHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 		}
 
 		// Get context for the cluster to prepare kubectl commands
-		_, err := kubeConfigStore.GetContext(clusterName)
+		cluster, err := kubeConfigStore.GetContext(clusterName)
 		if err != nil {
 			logger.Log(logger.LevelError, nil, err, "getting context for external shell")
 			c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("Context not found: %v", err)})
 			return
 		}
 
-		// Prepare the command with the correct kubectl context
-		kubeCommand := fmt.Sprintf("kubectl config use-context %s && %s", clusterName, requestData.Command)
+		kubeCommand, err := kubectlCommandFor(cluster, requestData.Command, runtime.GOOS)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 
 		// Open terminal and run the command
 		err = openTerminalWithCommand(kubeCommand)
@@ -136,6 +140,44 @@ func ExternalShellHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 	}
 }
 
+// kubectlCommandFor adds the cluster to a kubectl command that will be typed in a terminal.
+// The cluster is chosen for this command only, so kubectl's current context stays as it is.
+func kubectlCommandFor(cluster *kubeconfig.Context, command, goos string) (string, error) {
+	arguments, isKubectl := strings.CutPrefix(strings.TrimSpace(command), "kubectl ")
+	if !isKubectl {
+		return "", fmt.Errorf("only kubectl commands can be run")
+	}
+
+	words := []string{"kubectl"}
+	for _, option := range cluster.KubectlArgs() {
+		quoted, err := quoteForShell(option, goos)
+		if err != nil {
+			return "", err
+		}
+		words = append(words, quoted)
+	}
+
+	return strings.Join(append(words, arguments), " "), nil
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// quoteForShell returns text as a single word for the system's shell.
+func quoteForShell(text, goos string) (string, error) {
+	if goos == "windows" {
+		if strings.ContainsAny(text, "\"%\r\n") {
+			return "", fmt.Errorf("%q cannot be used in a Windows terminal", text)
+		}
+		return `"` + text + `"`, nil
+	}
+
+	if plainWord.MatchString(text) {
+		return text, nil
+	}
+
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'", nil
+}
+
 // openTerminalWithCommand opens a terminal and runs the specified command
 func openTerminalWithCommand(command string) error {
 	var cmd *exec.Cmd
@@ -143,7 +185,8 @@ func openTerminalWithCommand(command string) error {
 	switch runtime.GOOS {
 	case "darwin": // macOS
 		// For macOS, we use AppleScript to open Terminal and run the command
-		script := fmt.Sprintf("tell application \"Terminal\" to do script \"%s\"", command)
+		escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(command)
+		script := fmt.Sprintf("tell application \"Terminal\" to do script \"%s\"", escaped)
 		cmd = exec.Command("osascript", "-e", script)
 
 	case "linux":
@@ -156,12 +199,15 @@ func openTerminalWithCommand(command string) error {
 				// Create the appropriate command based on the terminal
 				switch term {
 				case "gnome-terminal":
-					escapedCommand := strings.ReplaceAll(command, "\"", "\\\"")
-					cmd = exec.Command("gnome-terminal", "--", "bash", "-c", escapedCommand+"; exec bash")
+					cmd = exec.Command("gnome-terminal", "--", "bash", "-c", command+"; exec bash")
 				case "konsole":
 					cmd = exec.Command("konsole", "-e", "bash", "-c", command+"; exec bash")
 				case "xterm", "terminator", "xfce4-terminal":
-					cmd = exec.Command(term, "-e", "bash -c '"+command+"; exec bash'")
+					script, err := quoteForShell(command+"; exec bash", runtime.GOOS)
+					if err != nil {
+						return err
+					}
+					cmd = exec.Command(term, "-e", "bash -c "+script)
 				}
 				found = true
 				break
