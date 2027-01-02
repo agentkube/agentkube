@@ -14,7 +14,6 @@ import { Terminal, Plus, X, ChevronDown, ExternalLink, MoreHorizontal, Edit2, Ch
 import { toast as sooner } from "sonner";
 import { invoke } from '@tauri-apps/api/core';
 import { SiClaude } from '@icons-pack/react-simple-icons';
-import { quoteForCommandPrompt, quoteForPowerShell, quoteForUnixShell } from '@/utils/shell-quote';
 import TerminalTab from './terminaltab.component';
 import BrowserTab from '../browser/browser.component';
 import EditorTab from '@/components/editortab/editortab.component';
@@ -388,36 +387,22 @@ const TerminalManager: React.FC<TerminalManagerProps> = ({
         }
       }
 
-      // Automatically set current context if available
-      let finalCommand = initialCommand;
-      if (currentContext) {
-        const kubeconfig = currentContext.meta_data?.origin?.kubeconfig;
-        const originalName = currentContext.meta_data?.originalName || currentContext.name;
-
-        if (kubeconfig && originalName) {
-          const isPowerShell = finalShellPath?.toLowerCase().includes('powershell') || finalShellPath?.toLowerCase().includes('pwsh');
-          const isCmd = finalShellPath?.toLowerCase().includes('cmd.exe');
-
-          let contextCmd = '';
-          if (isPowerShell) {
-            contextCmd = `$env:KUBECONFIG=${quoteForPowerShell(kubeconfig)}; kubectl config use-context ${quoteForPowerShell(originalName)}; clear`;
-          } else if (isCmd) {
-            contextCmd = `set ${quoteForCommandPrompt(`KUBECONFIG=${kubeconfig}`)} && kubectl config use-context ${quoteForCommandPrompt(originalName)} && cls`;
-          } else {
-            // Default to Unix-style (Zsh/Bash)
-            contextCmd = `export KUBECONFIG=${quoteForUnixShell(kubeconfig)} && kubectl config use-context ${quoteForUnixShell(originalName)} && clear`;
-          }
-
-          finalCommand = initialCommand ? `${contextCmd} && ${initialCommand}` : contextCmd;
-        }
+      const kubeconfig = currentContext?.meta_data?.origin?.kubeconfig;
+      if (currentContext && !kubeconfig) {
+        sooner.warning(`This terminal is not set to ${currentContext.name}`, {
+          description: 'Check the current cluster before you run kubectl.',
+        });
       }
 
       const session = await invoke<TerminalSession>('create_local_shell', {
         name: name || undefined,
         cols: 80,
         rows: 24,
-        initialCommand: finalCommand || undefined,
+        initialCommand: initialCommand || undefined,
         shellPath: finalShellPath || undefined,
+        cluster: currentContext && kubeconfig
+          ? { kubeconfig, context: currentContext.meta_data?.originalName || currentContext.name }
+          : undefined,
       });
 
       setSessions((prev) => [...prev, { type: 'terminal', data: session }]);
@@ -426,6 +411,7 @@ const TerminalManager: React.FC<TerminalManagerProps> = ({
       return session;
     } catch (err) {
       console.error('Failed to create terminal session:', err);
+      sooner.error('The terminal could not be opened', { description: String(err) });
       throw err;
     }
   }, [defaultProfileId, terminalProfiles, currentContext, setSessions, setActiveSessionId]);

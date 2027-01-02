@@ -116,6 +116,11 @@ jobs:
       - name: Check
         working-directory: src-tauri
         run: cargo check --locked
+      # Tauri's test program does not start on Windows without extra setup
+      - name: Test
+        if: runner.os != 'Windows'
+        working-directory: src-tauri
+        run: cargo test --lib --locked
 
   new-packages:
     name: New packages

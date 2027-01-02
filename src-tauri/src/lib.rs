@@ -244,12 +244,19 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| match event {
+        .run(|app_handle, event| match event {
             RunEvent::Ready => {
                 log::info!("App is ready!");
             }
             RunEvent::Exit => {
                 log::info!("App is exiting...");
+
+                // Close the terminals, which also removes their cluster files
+                if let Some(terminals) = app_handle.try_state::<TerminalManagerState>() {
+                    if let Ok(mut terminals) = terminals.lock() {
+                        *terminals = TerminalManager::new();
+                    }
+                }
 
                 // Kill processes running on ports 4688 and 4689
                 #[cfg(target_os = "windows")]
