@@ -207,5 +207,14 @@ func openTerminalWithCommand(command string) error {
 		return err
 	}
 
+	// Some Linux terminals only return once their window is closed
+	if runtime.GOOS == "linux" {
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		go cmd.Wait()
+		return nil
+	}
+
 	return cmd.Run()
 }

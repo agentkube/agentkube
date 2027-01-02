@@ -1,3 +1,6 @@
+mod cluster_env;
+
+use cluster_env::{choice_folder, ClusterEnv, TerminalCluster};
 use portable_pty::{CommandBuilder, NativePtySystem, PtyPair, PtySize, PtySystem};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -38,6 +41,8 @@ struct PtySession {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     output_receiver: mpsc::Receiver<Vec<u8>>,
     _reader_thread: thread::JoinHandle<()>,
+    // Removes the tab's cluster file when the session is closed
+    _cluster: Option<ClusterEnv>,
 }
 
 /// Terminal session manager state
@@ -269,15 +274,47 @@ pub async fn create_local_shell(
     rows: Option<u16>,
     initial_command: Option<String>,
     shell_path: Option<String>,
+    cluster: Option<TerminalCluster>,
 ) -> Result<TerminalSessionInfo, String> {
-    let pty_system = NativePtySystem::default();
-
     let size = PtySize {
         rows: rows.unwrap_or(24),
         cols: cols.unwrap_or(80),
         pixel_width: 0,
         pixel_height: 0,
     };
+
+    let session_id = Uuid::new_v4().to_string();
+    let cluster = cluster
+        .map(|c| ClusterEnv::new(&choice_folder()?, &session_id, &c.kubeconfig, &c.context))
+        .transpose()?;
+    let session = start_session(session_id, name, size, initial_command, shell_path, cluster)?;
+
+    let session_info = TerminalSessionInfo {
+        id: session.id.clone(),
+        session_type: session.session_type.clone(),
+        name: session.name.clone(),
+        created_at: session.created_at,
+    };
+
+    let mut manager = state
+        .lock()
+        .map_err(|e| format!("Failed to lock state: {}", e))?;
+    manager.sessions.insert(session_info.id.clone(), session);
+
+    log::info!("Created local terminal session: {}", session_info.id);
+
+    Ok(session_info)
+}
+
+fn start_session(
+    session_id: String,
+    name: Option<String>,
+    size: PtySize,
+    initial_command: Option<String>,
+    shell_path: Option<String>,
+    cluster: Option<ClusterEnv>,
+) -> Result<PtySession, String> {
+    let pty_system = NativePtySystem::default();
 
     let pty_pair = pty_system
         .openpty(size)
@@ -308,6 +345,10 @@ pub async fn create_local_shell(
         cmd.env("TERM", "xterm-256color");
     }
 
+    if let Some(cluster) = &cluster {
+        cluster.apply(&mut cmd);
+    }
+
     let _child = pty_pair
         .slave
         .spawn_command(cmd)
@@ -325,7 +366,6 @@ pub async fn create_local_shell(
 
     let writer = Arc::new(Mutex::new(writer));
 
-    let session_id = Uuid::new_v4().to_string();
     let session_id_clone = session_id.clone();
     let created_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -363,50 +403,37 @@ pub async fn create_local_shell(
         }
     });
 
-    // If an initial command was provided, write it to the PTY after a short delay
-    if let Some(command) = initial_command {
+    // Write the cluster setup and the initial command, if any, to the PTY after a short delay
+    let startup_line = cluster.as_ref().and_then(|c| c.startup_line(&shell));
+    let lines: Vec<String> = startup_line.into_iter().chain(initial_command).collect();
+    if !lines.is_empty() {
         let writer_clone = Arc::clone(&writer);
         thread::spawn(move || {
             // Wait for shell to initialize
             thread::sleep(std::time::Duration::from_millis(500));
 
             if let Ok(mut w) = writer_clone.lock() {
-                // Write the command followed by newline
-                let cmd_with_newline = format!("{}\n", command);
-                if let Err(e) = w.write_all(cmd_with_newline.as_bytes()) {
-                    log::error!("Failed to write initial command: {}", e);
+                for line in lines {
+                    if let Err(e) = w.write_all(format!("{}\n", line).as_bytes()) {
+                        log::error!("Failed to write initial command: {}", e);
+                    }
                 }
                 let _ = w.flush();
             }
         });
     }
 
-    let session = PtySession {
-        id: session_id.clone(),
+    Ok(PtySession {
+        id: session_id,
         session_type: SessionType::Local,
-        name: session_name.clone(),
+        name: session_name,
         created_at,
         pty_pair,
         writer,
         output_receiver,
         _reader_thread: reader_thread,
-    };
-
-    let session_info = TerminalSessionInfo {
-        id: session_id.clone(),
-        session_type: SessionType::Local,
-        name: session_name,
-        created_at,
-    };
-
-    let mut manager = state
-        .lock()
-        .map_err(|e| format!("Failed to lock state: {}", e))?;
-    manager.sessions.insert(session_id, session);
-
-    log::info!("Created local terminal session: {}", session_info.id);
-
-    Ok(session_info)
+        _cluster: cluster,
+    })
 }
 
 /// Write data to a terminal session
