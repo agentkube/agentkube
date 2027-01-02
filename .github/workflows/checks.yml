@@ -139,6 +139,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Fail if any check did not pass
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      # Anything but "success" fails, so a job that never got a machine cannot pass.
+      # "new-packages" is skipped on purpose outside pull requests.
+      - name: Fail unless every check passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e 'to_entries | all(.value.result == "success" or (.key == "new-packages" and .value.result == "skipped"))' <<< "$RESULTS"
