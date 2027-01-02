@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"unicode"
 
 	"github.com/agentkube/operator/pkg/kubeconfig"
 	"github.com/agentkube/operator/pkg/logger"
@@ -142,6 +143,8 @@ func ExternalShellHandler(kubeConfigStore kubeconfig.ContextStore) gin.HandlerFu
 
 // kubectlCommandFor adds the cluster to a kubectl command that will be typed in a terminal.
 // The cluster is chosen for this command only, so kubectl's current context stays as it is.
+// The command is split at its spaces and each part is passed to kubectl as it is, so quotes,
+// variables and other shell features do not work in it.
 func kubectlCommandFor(cluster *kubeconfig.Context, command, goos string) (string, error) {
 	arguments, isKubectl := strings.CutPrefix(strings.TrimSpace(command), "kubectl ")
 	if !isKubectl {
@@ -157,18 +160,37 @@ func kubectlCommandFor(cluster *kubeconfig.Context, command, goos string) (strin
 		words = append(words, quoted)
 	}
 
-	return strings.Join(append(words, arguments), " "), nil
+	for _, word := range strings.Fields(arguments) {
+		if !plainWord.MatchString(word) {
+			quoted, err := quoteForShell(word, goos)
+			if err != nil {
+				return "", err
+			}
+			word = quoted
+		}
+		words = append(words, word)
+	}
+
+	return strings.Join(words, " "), nil
 }
 
-var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+// plainWord matches text that means the same with and without quotes in every shell.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@+=:,./-]+$`)
 
 // quoteForShell returns text as a single word for the system's shell.
 func quoteForShell(text, goos string) (string, error) {
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return "", fmt.Errorf("%q cannot be used in a terminal", text)
+	}
+
 	if goos == "windows" {
-		if strings.ContainsAny(text, "\"%\r\n") {
+		if strings.ContainsAny(text, `"%`) {
 			return "", fmt.Errorf("%q cannot be used in a Windows terminal", text)
 		}
-		return `"` + text + `"`, nil
+
+		// A backslash before the closing quote would cancel it, unless it is doubled.
+		ending := text[len(strings.TrimRight(text, `\`)):]
+		return `"` + text + ending + `"`, nil
 	}
 
 	if plainWord.MatchString(text) {
@@ -180,52 +202,10 @@ func quoteForShell(text, goos string) (string, error) {
 
 // openTerminalWithCommand opens a terminal and runs the specified command
 func openTerminalWithCommand(command string) error {
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin": // macOS
-		// For macOS, we use AppleScript to open Terminal and run the command
-		escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(command)
-		script := fmt.Sprintf("tell application \"Terminal\" to do script \"%s\"", escaped)
-		cmd = exec.Command("osascript", "-e", script)
-
-	case "linux":
-		// For Linux, try to detect the terminal emulator
-		terminals := []string{"gnome-terminal", "konsole", "xterm", "terminator", "xfce4-terminal"}
-
-		var found bool
-		for _, term := range terminals {
-			if _, err := exec.LookPath(term); err == nil {
-				// Create the appropriate command based on the terminal
-				switch term {
-				case "gnome-terminal":
-					cmd = exec.Command("gnome-terminal", "--", "bash", "-c", command+"; exec bash")
-				case "konsole":
-					cmd = exec.Command("konsole", "-e", "bash", "-c", command+"; exec bash")
-				case "xterm", "terminator", "xfce4-terminal":
-					script, err := quoteForShell(command+"; exec bash", runtime.GOOS)
-					if err != nil {
-						return err
-					}
-					cmd = exec.Command(term, "-e", "bash -c "+script)
-				}
-				found = true
-				break
-			}
-		}
-
-		if !found {
-			return fmt.Errorf("no supported terminal emulator found")
-		}
-
-	case "windows":
-		// For Windows, use cmd.exe
-		cmd = exec.Command("cmd.exe", "/C", "start", "cmd.exe", "/K", command)
-
-	default:
-		return fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
+	cmd, err := terminalCommand(command)
+	if err != nil {
+		return err
 	}
 
-	// Run the command
 	return cmd.Run()
 }
