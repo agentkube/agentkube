@@ -53,6 +53,11 @@ func (e *CommandExecutor) ExecuteKubectlCommand(req CommandRequest) (*CommandRes
 		return nil, fmt.Errorf("command must start with 'kubectl'")
 	}
 
+	cluster, err := e.kubeConfigStore.GetContext(req.Context)
+	if err != nil {
+		return nil, fmt.Errorf("context '%s' not found: %v", req.Context, err)
+	}
+
 	// Set default timeout if not provided
 	timeout := 60 // Default 60 seconds
 	if req.Timeout > 0 {
@@ -70,8 +75,8 @@ func (e *CommandExecutor) ExecuteKubectlCommand(req CommandRequest) (*CommandRes
 		"command": cmdStr,
 	}, nil, "executing kubectl command")
 
-	// Insert the --context flag right after kubectl
-	modifiedCommand := []string{req.Command[0], "--context", req.Context}
+	// Insert the options that choose the cluster right after kubectl
+	modifiedCommand := append([]string{req.Command[0]}, cluster.KubectlArgs()...)
 	modifiedCommand = append(modifiedCommand, req.Command[1:]...)
 
 	// Prepare command with context
@@ -86,7 +91,7 @@ func (e *CommandExecutor) ExecuteKubectlCommand(req CommandRequest) (*CommandRes
 
 	// Execute the command
 	startTime := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	execTime := time.Since(startTime).Milliseconds()
 
 	// Create result

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 
 	"github.com/agentkube/operator/pkg/kubeconfig"
@@ -94,13 +93,13 @@ func (p *PopeyeScanner) GenerateClusterReport(clusterName string) (*PopeyeReport
 	}, nil, "Starting Popeye cluster scan using library...")
 
 	// Determine kubeconfig path
-	kubeconfigPath, err := p.getKubeconfigPath(ctx, clusterName)
+	kubeconfigPath, err := getKubeconfigPath(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to determine kubeconfig path: %v", err)
 	}
 
 	// Create Popeye flags configuration with JSON output to stdout
-	flags := p.createPopeyeFlags(kubeconfigPath, clusterName)
+	flags := p.createPopeyeFlags(kubeconfigPath, ctx.RealName())
 	*flags.Output = "json"
 	// Don't set Save or OutputFile - we'll capture stdout instead
 
@@ -252,34 +251,13 @@ func (p *PopeyeScanner) createPopeyeFlags(kubeconfigPath, contextName string) *c
 	return flags
 }
 
-// getKubeconfigPath determines the kubeconfig path based on context source
-func (p *PopeyeScanner) getKubeconfigPath(ctx *kubeconfig.Context, clusterName string) (string, error) {
-	if ctx.Source == kubeconfig.DynamicCluster {
-		// For dynamic clusters, use the agentkube kubeconfig
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("failed to get user home directory: %v", err)
-		}
-
-		kubeconfigPath := filepath.Join(homeDir, ".agentkube", "kubeconfig", "config")
-
-		// Check if file exists
-		if _, err := os.Stat(kubeconfigPath); os.IsNotExist(err) {
-			return "", fmt.Errorf("agentkube kubeconfig not found at %s", kubeconfigPath)
-		}
-
-		return kubeconfigPath, nil
+// getKubeconfigPath returns the file the context came from
+func getKubeconfigPath(ctx *kubeconfig.Context) (string, error) {
+	if ctx.Path == "" {
+		return "", fmt.Errorf("context '%s' has no kubeconfig file", ctx.Name)
 	}
 
-	// For system clusters, use the default kubeconfig or the one from the context
-
-	// Default to ~/.kube/config
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to get user home directory: %v", err)
-	}
-
-	return filepath.Join(homeDir, ".kube", "config"), nil
+	return ctx.Path, nil
 }
 
 // Helper function to create bool pointer

@@ -7,6 +7,7 @@ import subprocess
 from agents import function_tool
 from typing import Dict, Optional, List
 from config import get_settings
+from orchestrator.tools.cluster_target import quote_argument
 import orchestrator.tools.kubectl as kubectl_module
 import shutil 
     
@@ -49,7 +50,7 @@ def build_helm_command(base_command: str) -> str:
     command = base_command.replace("helm", helm_cmd, 1)
     
     # Access kubectl's global variables directly
-    current_context = kubectl_module._current_kubecontext
+    current_context = kubectl_module.current_kubectl_context()
     current_kubeconfig_path = kubectl_module._current_kubeconfig_path
     
     # Detect kubeconfig path if context is set but path is not
@@ -59,11 +60,11 @@ def build_helm_command(base_command: str) -> str:
     
     # Add kubeconfig if using external kubeconfig
     if kubeconfig_path:
-        command += f" --kubeconfig={kubeconfig_path}"
+        command += f" --kubeconfig={quote_argument(kubeconfig_path)}"
     
     # Add context
     if current_context:
-        command += f" --kube-context {current_context}"
+        command += f" --kube-context {quote_argument(current_context)}"
     
     return command
     
