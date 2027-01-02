@@ -57,7 +57,8 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
 
       const response: ClusterImagesResponse = await getClusterImages(currentContext.name);
       if (isStale()) return;
-      setClusterImages(response.images);
+      const images = response.images ?? []; // null when the cluster has no pods
+      setClusterImages(images);
     } catch (err) {
       if (isStale()) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to fetch cluster images';
@@ -132,10 +133,11 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
       // First fetch the latest images
       const response: ClusterImagesResponse = await getClusterImages(currentContext.name);
       if (isStale()) return;
-      setClusterImages(response.images);
+      const images = response.images ?? []; // null when the cluster has no pods
+      setClusterImages(images);
 
       // Then scan all the images
-      const imageNames = [...new Set(response.images.map(img => img.image))];
+      const imageNames = [...new Set(images.map(img => img.image))];
       
       if (imageNames.length > 0) {
         const scanResponse: ScanImagesResponse = await scanImages({
