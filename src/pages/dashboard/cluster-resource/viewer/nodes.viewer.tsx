@@ -864,6 +864,7 @@ const NodeViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={nodeData}
+              onSaved={setNodeData}
               currentContext={currentContext}
             />
           </TabsContent>

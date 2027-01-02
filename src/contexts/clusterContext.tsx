@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useCallback, ReactNode, useEffect, useMemo, useRef } from 'react';
 import { KubeContext, RecentConnection } from '@/types/cluster';
 import { getKubeContexts } from '@/api/cluster';
 import { useToast } from '@/hooks/use-toast';
@@ -56,6 +56,11 @@ export const ClusterProvider: React.FC<ClusterProviderProps> = ({ children }) =>
   }, [selectedWorkspace, allContexts, getCurrentWorkspace]);
   
   const [currentContext, setCurrentContext] = useState<KubeContext | null>(null);
+
+  // The cluster in use now, to tell when an answer is for the last one
+  const latestCluster = useRef<string | undefined>(undefined);
+  latestCluster.current = currentContext?.name;
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -167,12 +172,14 @@ export const ClusterProvider: React.FC<ClusterProviderProps> = ({ children }) =>
     try {
       setIsCheckingMetricsServer(true);
       const response = await getMetricsServerStatus(currentContext.name);
+      if (latestCluster.current !== currentContext.name) return;
       setIsMetricsServerInstalled(response.data.installed && response.data.ready);
     } catch (error) {
+      if (latestCluster.current !== currentContext.name) return;
       console.error('Error checking metrics server status:', error);
       setIsMetricsServerInstalled(false);
     } finally {
-      setIsCheckingMetricsServer(false);
+      if (latestCluster.current === currentContext.name) setIsCheckingMetricsServer(false);
     }
   }, [currentContext]);
 

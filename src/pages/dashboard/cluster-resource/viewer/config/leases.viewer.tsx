@@ -515,6 +515,7 @@ const LeaseViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={leaseData}
+              onSaved={setLeaseData}
               namespace={leaseData.metadata.namespace || ''}
               currentContext={currentContext}
             />

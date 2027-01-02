@@ -712,6 +712,7 @@ const PersistentVolumeClaimViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={pvcData}
+              onSaved={setPVCData}
               namespace={pvcData.metadata.namespace || ''}
               currentContext={currentContext}
             />

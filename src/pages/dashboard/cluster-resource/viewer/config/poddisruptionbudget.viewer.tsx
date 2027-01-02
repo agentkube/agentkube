@@ -618,6 +618,7 @@ const PodDisruptionBudgetViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={pdbData}
+              onSaved={setPDBData}
               namespace={pdbData.metadata.namespace || ''}
               currentContext={currentContext}
             />

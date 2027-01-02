@@ -565,6 +565,7 @@ const PodViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={podData}
+              onSaved={setPodData}
               namespace={podData.metadata.namespace || ''}
               currentContext={currentContext}
               resourceType="pods"

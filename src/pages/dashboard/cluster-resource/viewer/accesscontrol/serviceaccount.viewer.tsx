@@ -535,6 +535,7 @@ const ServiceAccountViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={serviceAccountData}
+              onSaved={setServiceAccountData}
               namespace={serviceAccountData.metadata.namespace || ''}
               currentContext={currentContext}
             />

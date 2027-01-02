@@ -654,6 +654,7 @@ const ReplicaSetViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={replicaSetData}
+              onSaved={setReplicaSetData}
               namespace={replicaSetData.metadata.namespace || ''}
               currentContext={currentContext}
             />

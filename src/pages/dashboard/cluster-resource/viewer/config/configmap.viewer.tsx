@@ -610,6 +610,7 @@ const ConfigMapViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={configMapData}
+              onSaved={setConfigMapData}
               namespace={configMapData.metadata.namespace || ''}
               currentContext={currentContext}
             />

@@ -760,6 +760,7 @@ const DaemonSetViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={daemonSetData}
+              onSaved={setDaemonSetData}
               namespace={daemonSetData.metadata.namespace || ''}
               currentContext={currentContext}
             />

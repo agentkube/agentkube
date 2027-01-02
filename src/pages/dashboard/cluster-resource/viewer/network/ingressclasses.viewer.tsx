@@ -517,9 +517,9 @@ const IngressClassViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={ingressClassData}
+              onSaved={setIngressClassData}
               namespace={ingressClassData.metadata.namespace || ''}
               currentContext={currentContext}
-            // resourceType="ingressclasses"
             />
           </TabsContent>
 

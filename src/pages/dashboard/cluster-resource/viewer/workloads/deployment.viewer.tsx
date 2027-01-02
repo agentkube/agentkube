@@ -710,9 +710,9 @@ const DeploymentViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={deploymentData}
+              onSaved={setDeploymentData}
               namespace={deploymentData.metadata.namespace || ''}
               currentContext={currentContext}
-            // resourceType="deployments"
             />
           </TabsContent>
 

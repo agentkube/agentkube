@@ -795,6 +795,7 @@ const ClusterRoleBindingViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={bindingData}
+              onSaved={setBindingData}
               currentContext={currentContext}
             />
           </TabsContent>

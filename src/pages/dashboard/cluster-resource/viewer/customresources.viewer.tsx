@@ -436,7 +436,7 @@ const CustomResourceViewer = () => {
             </div>
 
             <TabsContent value="yaml" className="mt-4">
-              <ResourceViewerYamlTab resourceData={resource} currentContext={currentContext} />
+              <ResourceViewerYamlTab resourceData={resource} onSaved={setResource} currentContext={currentContext} />
             </TabsContent>
 
             <TabsContent value="canvas" className="mt-4">

@@ -820,6 +820,7 @@ const JobViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={jobData}
+              onSaved={setJobData}
               namespace={jobData.metadata.namespace || ''}
               currentContext={currentContext}
             />

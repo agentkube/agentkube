@@ -576,6 +576,7 @@ const StorageClassViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={storageClassData}
+              onSaved={setStorageClassData}
               namespace={storageClassData.metadata.namespace || ''}
               currentContext={currentContext}
             />

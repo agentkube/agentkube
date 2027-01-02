@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, ReactNode, useEffect, useRef } from 'react';
 import { getClusterImages, scanImages, getScanResults } from '@/api/vuln';
 import { 
   ClusterImagesResponse, 
@@ -38,23 +38,35 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
   const { currentContext } = useCluster();
   const { toast } = useToast();
 
+  // The cluster in use now, to tell when an answer is for the last one
+  const latestCluster = useRef<string | undefined>(undefined);
+  latestCluster.current = currentContext?.name;
+
   /**
    * Fetch all images from the current cluster
    */
   const fetchClusterImages = useCallback(async () => {
     if (!currentContext) return;
 
+    const startedOn = latestCluster.current;
+    const isStale = () => latestCluster.current !== startedOn;
+
     try {
       setLoading(true);
       setError(null);
 
       const response: ClusterImagesResponse = await getClusterImages(currentContext.name);
-      setClusterImages(response.images);
+      if (isStale()) return;
+      const images = response.images ?? []; // null when the cluster has no pods
+      setClusterImages(images);
     } catch (err) {
+      if (isStale()) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to fetch cluster images';
       setError(errorMessage);
     } finally {
-      setLoading(false);
+      if (!isStale()) {
+        setLoading(false);
+      }
     }
   }, [currentContext, toast]);
 
@@ -63,6 +75,9 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
    */
   const scanClusterImages = useCallback(async () => {
     if (!currentContext || clusterImages.length === 0) return;
+
+    const startedOn = latestCluster.current;
+    const isStale = () => latestCluster.current !== startedOn;
 
     try {
       setScanning(true);
@@ -74,6 +89,7 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
       const response: ScanImagesResponse = await scanImages({
         images: imageNames
       });
+      if (isStale()) return;
 
       if (response.success) {
         setScanResults(response.results);
@@ -85,6 +101,7 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
         throw new Error(response.message || 'Scan failed');
       }
     } catch (err) {
+      if (isStale()) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to scan cluster images';
       setError(errorMessage);
       toast({
@@ -93,7 +110,9 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
         variant: "destructive",
       });
     } finally {
-      setScanning(false);
+      if (!isStale()) {
+        setScanning(false);
+      }
     }
   }, [currentContext, clusterImages, toast]);
 
@@ -103,6 +122,9 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
   const reScan = useCallback(async () => {
     if (!currentContext) return;
 
+    const startedOn = latestCluster.current;
+    const isStale = () => latestCluster.current !== startedOn;
+
     try {
       setLoading(true);
       setScanning(true);
@@ -110,15 +132,18 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
 
       // First fetch the latest images
       const response: ClusterImagesResponse = await getClusterImages(currentContext.name);
-      setClusterImages(response.images);
+      if (isStale()) return;
+      const images = response.images ?? []; // null when the cluster has no pods
+      setClusterImages(images);
 
       // Then scan all the images
-      const imageNames = [...new Set(response.images.map(img => img.image))];
+      const imageNames = [...new Set(images.map(img => img.image))];
       
       if (imageNames.length > 0) {
         const scanResponse: ScanImagesResponse = await scanImages({
           images: imageNames
         });
+      if (isStale()) return;
 
         if (scanResponse.success) {
           setScanResults(scanResponse.results);
@@ -136,6 +161,7 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
         });
       }
     } catch (err) {
+      if (isStale()) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to re-scan cluster';
       setError(errorMessage);
       toast({
@@ -144,8 +170,10 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
         variant: "destructive",
       });
     } finally {
-      setLoading(false);
-      setScanning(false);
+      if (!isStale()) {
+        setLoading(false);
+        setScanning(false);
+      }
     }
   }, [currentContext, toast]);
 
@@ -156,6 +184,9 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
   const reScanImages = useCallback(async (images: string[]) => {
     if (images.length === 0) return;
 
+    const startedOn = latestCluster.current;
+    const isStale = () => latestCluster.current !== startedOn;
+
     try {
       setScanning(true);
       setError(null);
@@ -163,6 +194,7 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
       const response: ScanImagesResponse = await scanImages({
         images: images
       });
+      if (isStale()) return;
 
       if (response.success) {
         // Update scan results by merging with existing results
@@ -190,6 +222,7 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
         throw new Error(response.message || 'Re-scan failed');
       }
     } catch (err) {
+      if (isStale()) return;
       const errorMessage = err instanceof Error ? err.message : 'Failed to re-scan images';
       setError(errorMessage);
       toast({
@@ -198,7 +231,9 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
         variant: "destructive",
       });
     } finally {
-      setScanning(false);
+      if (!isStale()) {
+        setScanning(false);
+      }
     }
   }, [toast]);
 
@@ -224,6 +259,8 @@ export const ScanProvider: React.FC<ScanProviderProps> = ({ children }) => {
       setClusterImages([]);
       setScanResults([]);
       setError(null);
+      setLoading(false);
+      setScanning(false);
     }
   }, [currentContext]);
 

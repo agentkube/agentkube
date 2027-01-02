@@ -697,6 +697,7 @@ const PersistentVolumeViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={pvData}
+              onSaved={setPVData}
               namespace={pvData.metadata.namespace || ''}
               currentContext={currentContext}
             />

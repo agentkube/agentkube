@@ -591,6 +591,7 @@ const LimitRangeViewer: React.FC = () => {
           <TabsContent value="yaml" className="space-y-6">
             <ResourceViewerYamlTab
               resourceData={limitRangeData}
+              onSaved={setLimitRangeData}
               namespace={limitRangeData.metadata.namespace || ''}
               currentContext={currentContext}
             />
