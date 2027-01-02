@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/agentkube/operator/pkg/cache"
@@ -38,7 +39,9 @@ var (
 type Handler struct {
 	*action.Configuration
 	*cli.EnvSettings
-	Cache cache.Cache[interface{}]
+	Cache     cache.Cache[interface{}]
+	Cluster   string
+	Namespace string
 }
 
 type Stat struct {
@@ -66,14 +69,14 @@ func NewActionConfig(clientConfig clientcmd.ClientConfig, namespace string) (*ac
 }
 
 func NewHandler(clientConfig clientcmd.ClientConfig,
-	cache cache.Cache[interface{}], namespace string,
+	cache cache.Cache[interface{}], cluster, namespace string,
 ) (*Handler, error) {
-	return NewHandlerWithSettings(clientConfig, cache, namespace, settings)
+	return NewHandlerWithSettings(clientConfig, cache, cluster, namespace, settings)
 }
 
 func NewHandlerWithSettings(clientConfig clientcmd.ClientConfig,
 	cache cache.Cache[interface{}],
-	namespace string, settings *cli.EnvSettings,
+	cluster, namespace string, settings *cli.EnvSettings,
 ) (*Handler, error) {
 	actionConfig, err := NewActionConfig(clientConfig, namespace)
 	if err != nil {
@@ -87,6 +90,8 @@ func NewHandlerWithSettings(clientConfig clientcmd.ClientConfig,
 		Configuration: actionConfig,
 		EnvSettings:   settings,
 		Cache:         cache,
+		Cluster:       cluster,
+		Namespace:     namespace,
 	}, nil
 }
 
@@ -110,8 +115,27 @@ func (r *restConfigGetter) ToRESTConfig() (*rest.Config, error) {
 	return config, nil
 }
 
+// ToRawKubeConfigLoader is where Helm looks up the namespace for objects that
+// do not name one, so it has to answer with the release's namespace.
 func (r *restConfigGetter) ToRawKubeConfigLoader() clientcmd.ClientConfig {
-	return r.clientConfig
+	if r.namespace == "" {
+		return r.clientConfig
+	}
+
+	return namespacedConfig{rawConfig: r.clientConfig, namespace: r.namespace}
+}
+
+// rawConfig lets ClientConfig be embedded, as it has a method of that name.
+type rawConfig = clientcmd.ClientConfig
+
+// namespacedConfig is a kubeconfig with its namespace replaced.
+type namespacedConfig struct {
+	rawConfig
+	namespace string
+}
+
+func (c namespacedConfig) Namespace() (string, bool, error) {
+	return c.namespace, true, nil
 }
 
 func (r *restConfigGetter) ToDiscoveryClient() (discovery.CachedDiscoveryInterface, error) {
@@ -146,9 +170,15 @@ func (r *restConfigGetter) ToRESTMapper() (meta.RESTMapper, error) {
 	return expander, nil
 }
 
+// statusKey keeps releases with the same name apart when they are on different
+// clusters or in different namespaces.
+func (h *Handler) statusKey(actionName, releaseName string) string {
+	return strings.Join([]string{"helm", h.Cluster, h.Namespace, actionName, releaseName}, "/")
+}
+
 // GetReleaseStatus returns the status of the release.
 func (h *Handler) GetReleaseStatus(actionName, releaseName string) (*Stat, error) {
-	key := "helm_" + actionName + "_" + releaseName
+	key := h.statusKey(actionName, releaseName)
 
 	value, err := h.Cache.Get(context.Background(), key)
 	if err != nil {
@@ -180,11 +210,10 @@ func (h *Handler) GetReleaseStatus(actionName, releaseName string) (*Stat, error
 }
 
 // SetReleaseStatus sets the status of the release
-// Key of the object is action_name + "_" + release_name
 // action_name is the name of the action, e.g. install, upgrade, delete
 // status is one of the following: processing, success, failed.
 func (h *Handler) SetReleaseStatus(actionName, releaseName, status string, err error) error {
-	key := "helm_" + actionName + "_" + releaseName
+	key := h.statusKey(actionName, releaseName)
 
 	stat := Stat{
 		Status: status,
