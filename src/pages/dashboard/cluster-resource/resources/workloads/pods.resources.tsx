@@ -41,6 +41,7 @@ import { resourceToEnrichedSearchResult } from '@/utils/resource-to-enriched.uti
 import { useReconMode } from '@/contexts/useRecon';
 import ResourceFilterSidebar, { type ColumnConfig } from '@/components/custom/resourcefiltersidebar/resourcefiltersidebar.component';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 // Resource usage interfaces
 interface ResourceUsage {
@@ -650,9 +651,8 @@ const Pods: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedPods.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedPods.size > 0) {
           setSelectedPods(new Set());
         }
       }
@@ -665,7 +665,7 @@ const Pods: React.FC = () => {
   }, [selectedPods]);
 
   // Handle restart action
-  const handleRestartPods = async () => {
+  const handleRestartPods = async (target?: V1Pod) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -677,10 +677,13 @@ const Pods: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedPods.size === 0 ? activePod : null);
+
     try {
-      if (selectedPods.size === 0 && activePod) {
+      if (single) {
         // Restart single active pod
-        await restartPod(activePod);
+        await restartPod(single);
       } else {
         // Restart all selected pods
         for (const podKey of selectedPods) {
@@ -1057,7 +1060,7 @@ const Pods: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleRestartPods}
+          onClick={() => handleRestartPods()}
         >
           <RefreshCw className="h-4 w-4 mr-2" />
           Restart {selectedPods.size > 1 ? `(${selectedPods.size})` : ''}
@@ -1836,7 +1839,7 @@ const Pods: React.FC = () => {
                               // Set the active pod and trigger restart
                               setActivePod(pod);
                               setSelectedPods(new Set([`${pod.metadata?.namespace}/${pod.metadata?.name}`]));
-                              handleRestartPods();
+                              handleRestartPods(pod);
                             }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                               <RefreshCw className="mr-2 h-4 w-4" />
                               Restart

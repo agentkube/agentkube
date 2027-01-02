@@ -29,6 +29,7 @@ import { resourceToEnrichedSearchResult } from '@/utils/resource-to-enriched.uti
 import { toast } from '@/hooks/use-toast';
 import { useReconMode } from '@/contexts/useRecon';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 // Define sorting types
 type SortDirection = 'asc' | 'desc' | null;
@@ -184,9 +185,8 @@ const PersistentVolumeClaims: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedPvcs.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedPvcs.size > 0) {
           setSelectedPvcs(new Set());
         }
       }

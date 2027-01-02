@@ -31,6 +31,7 @@ import { resourceToEnrichedSearchResult } from '@/utils/resource-to-enriched.uti
 import { toast } from '@/hooks/use-toast';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
 import { useDriftAnalysis } from '@/contexts/useDriftAnalysis';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 // Define sorting types
 type SortDirection = 'asc' | 'desc' | null;
@@ -167,9 +168,8 @@ const StatefulSets: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedStatefulSets.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedStatefulSets.size > 0) {
           setSelectedStatefulSets(new Set());
         }
       }
@@ -182,7 +182,7 @@ const StatefulSets: React.FC = () => {
   }, [selectedStatefulSets]);
 
   // Handle restart action for StatefulSets (rolling restart)
-  const handleRestartStatefulSets = async () => {
+  const handleRestartStatefulSets = async (target?: V1StatefulSet) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -194,10 +194,13 @@ const StatefulSets: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedStatefulSets.size === 0 ? activeStatefulSet : null);
+
     try {
-      if (selectedStatefulSets.size === 0 && activeStatefulSet) {
+      if (single) {
         // Restart single active statefulSet
-        await restartStatefulSet(activeStatefulSet);
+        await restartStatefulSet(single);
       } else {
         // Restart all selected statefulSets
         for (const statefulSetKey of selectedStatefulSets) {
@@ -251,7 +254,7 @@ const StatefulSets: React.FC = () => {
   };
 
   // Handle scale action for StatefulSets
-  const handleScaleStatefulSets = () => {
+  const handleScaleStatefulSets = (target?: V1StatefulSet) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -263,10 +266,13 @@ const StatefulSets: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedStatefulSets.size === 0 ? activeStatefulSet : null);
+
     // Determine which statefulSets to scale
-    if (selectedStatefulSets.size === 0 && activeStatefulSet) {
+    if (single) {
       // Single active statefulSet
-      setSelectedResourcesForScaling([activeStatefulSet]);
+      setSelectedResourcesForScaling([single]);
     } else {
       // Multiple selected statefulSets
       const statefulSetList = Array.from(selectedStatefulSets).map(key => {
@@ -382,7 +388,7 @@ const StatefulSets: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleScaleStatefulSets}
+          onClick={() => handleScaleStatefulSets()}
         >
           <Scale className="h-4 w-4 mr-2" />
           Scale {selectedStatefulSets.size > 1 ? `(${selectedStatefulSets.size})` : ''}
@@ -390,7 +396,7 @@ const StatefulSets: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleRestartStatefulSets}
+          onClick={() => handleRestartStatefulSets()}
         >
           <RefreshCw className="h-4 w-4 mr-2" />
           Restart {selectedStatefulSets.size > 1 ? `(${selectedStatefulSets.size})` : ''}
@@ -1274,7 +1280,7 @@ const StatefulSets: React.FC = () => {
                             e.stopPropagation();
                             setActiveStatefulSet(statefulSet);
                             setSelectedStatefulSets(new Set([`${statefulSet.metadata?.namespace}/${statefulSet.metadata?.name}`]));
-                            handleScaleStatefulSets();
+                            handleScaleStatefulSets(statefulSet);
                           }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                             <Scale className="mr-2 h-4 w-4" />
                             Scale
@@ -1283,7 +1289,7 @@ const StatefulSets: React.FC = () => {
                             e.stopPropagation();
                             setActiveStatefulSet(statefulSet);
                             setSelectedStatefulSets(new Set([`${statefulSet.metadata?.namespace}/${statefulSet.metadata?.name}`]));
-                            handleRestartStatefulSets();
+                            handleRestartStatefulSets(statefulSet);
                           }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                             <RefreshCw className="mr-2 h-4 w-4" />
                             Restart

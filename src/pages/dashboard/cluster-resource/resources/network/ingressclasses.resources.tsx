@@ -30,6 +30,7 @@ import { useReconMode } from '@/contexts/useRecon';
 import { ResourceFilterSidebar, type ColumnConfig } from '@/components/custom';
 import { Filter } from 'lucide-react';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 
 // Define types for IngressClass (not directly exported from kubernetes-client-node)
@@ -135,7 +136,7 @@ const IngressClasses: React.FC = () => {
   const handleSetAsDefaultMenuItem = (e: React.MouseEvent, ingressClass: V1IngressClass) => {
     e.stopPropagation();
     setActiveIngressClass(ingressClass);
-    handleSetAsDefault();
+    handleSetAsDefault(ingressClass);
   };
 
   const handleAskAI = (ingressClass: V1IngressClass) => {
@@ -229,9 +230,8 @@ const IngressClasses: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedIngressClasses.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedIngressClasses.size > 0) {
           setSelectedIngressClasses(new Set());
         }
       }
@@ -252,23 +252,25 @@ const IngressClasses: React.FC = () => {
   };
 
   // Handle setting as default IngressClass
-  const handleSetAsDefault = async () => {
+  const handleSetAsDefault = async (target?: V1IngressClass) => {
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const newDefault = target ?? activeIngressClass;
     setShowContextMenu(false);
 
     try {
-      if (!currentContext || !activeIngressClass || !activeIngressClass.metadata?.name) {
+      if (!currentContext || !newDefault || !newDefault.metadata?.name) {
         return;
       }
 
       // First, unset any current default IngressClass
       for (const ingressClass of ingressClasses) {
-        if (isDefaultIngressClass(ingressClass) && ingressClass.metadata?.name !== activeIngressClass.metadata?.name) {
+        if (isDefaultIngressClass(ingressClass) && ingressClass.metadata?.name !== newDefault.metadata?.name) {
           await unsetDefaultIngressClass(ingressClass);
         }
       }
 
       // Then set the selected one as default
-      await setDefaultIngressClass(activeIngressClass);
+      await setDefaultIngressClass(newDefault);
 
       // Refresh the list
       if (currentContext) {
@@ -455,7 +457,7 @@ const IngressClasses: React.FC = () => {
         <div
           className={`px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center ${!canSetDefault ? 'text-gray-400 dark:text-gray-600 pointer-events-none' : ''
             }`}
-          onClick={canSetDefault ? handleSetAsDefault : undefined}
+          onClick={canSetDefault ? () => handleSetAsDefault() : undefined}
           title={!canSetDefault && isCurrentlyDefault ? "Already default IngressClass" : ""}
         >
           <Star className="h-4 w-4 mr-2" />
