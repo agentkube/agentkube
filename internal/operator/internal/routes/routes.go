@@ -238,6 +238,7 @@ func SetupRouter(cfg config.Config, kubeConfigStore kubeconfig.ContextStore, cac
 
 				// Get port forward by ID
 				portforwardGroup.GET("/:id", func(c *gin.Context) {
+					c.Request.SetPathValue("id", c.Param("id"))
 					portforward.GetPortForwardByID(cacheSvc, c.Writer, c.Request)
 				})
 			}

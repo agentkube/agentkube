@@ -462,6 +462,12 @@ func (h *HelmHandler) GetActionStatusHandler(c *gin.Context) {
 	}
 
 	stat, err := helmHandler.GetReleaseStatus(action, name)
+	if errors.Is(err, cache.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{
+			"error": fmt.Sprintf("no recent %s of %s in this cluster and namespace", action, name),
+		})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -550,7 +556,7 @@ func (h *HelmHandler) getHelmHandler(c *gin.Context, namespace string) (*helm.Ha
 	clientConfig := createClientConfigFromContext(ctx)
 
 	// Create and return the helm handler
-	helmHandler, err := helm.NewHandler(clientConfig, h.cache, namespace)
+	helmHandler, err := helm.NewHandler(clientConfig, h.cache, clusterName, namespace)
 	if err != nil {
 		logger.Log(logger.LevelError, map[string]string{"cluster": clusterName}, err, "creating helm handler")
 		return nil, fmt.Errorf("failed to create helm handler: %v", err)

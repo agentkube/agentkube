@@ -1,36 +1,25 @@
 package portforward
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/agentkube/operator/pkg/cache"
 	"github.com/agentkube/operator/pkg/kubeconfig"
 	"github.com/agentkube/operator/pkg/logger"
 	"github.com/google/uuid"
-	corev1 "k8s.io/api/core/v1"
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/portforward"
-	"k8s.io/client-go/transport/spdy"
 )
 
 const (
 	RUNNING = "Running"
 	STOPPED = "Stopped"
+	FAILED  = "Error"
 )
-
-const PodAvailabilityCheckTimer = 5 // seconds
 
 type portForwardRequest struct {
 	ID               string `json:"id"`
@@ -176,125 +165,13 @@ func StartPortForward(kubeConfigStore kubeconfig.ContextStore, cache cache.Cache
 	}
 }
 
-// startPortForward starts a port forward.
-//
-//nolint:funlen
-func startPortForward(kContext *kubeconfig.Context, cache cache.Cache[interface{}],
-	p portForwardRequest, token string,
-) error {
-	clientset, err := kContext.ClientSetWithToken(token)
-	if err != nil {
-		return fmt.Errorf("failed to create portforward request: %v", err)
-	}
-
-	rConf, err := kContext.RESTConfig()
-	if err != nil {
-		return fmt.Errorf("failed to create portforward request: %v", err)
-	}
-
-	if token != "" {
-		rConf.BearerToken = token
-	}
-
-	roundTripper, upgrader, err := spdy.RoundTripperFor(rConf)
-	if err != nil {
-		return fmt.Errorf("failed to create portforward request")
-	}
-
-	requestURL := fmt.Sprintf("%s/api/v1/namespaces/%s/pods/%s/portforward", rConf.Host, p.Namespace, p.Pod)
-
-	reqURL, err := url.Parse(requestURL)
-	if err != nil {
-		return fmt.Errorf("portforward request: failed to parse url: %v", err)
-	}
-
-	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: roundTripper}, http.MethodPost, reqURL)
-	stopChan, readyChan := make(chan struct{}), make(chan struct{}, 1)
-	out, errOut := new(bytes.Buffer), new(bytes.Buffer)
-
-	forwarder, err := portforward.New(dialer, []string{p.Port + ":" + p.TargetPort},
-		stopChan, readyChan, out, errOut)
-	if err != nil {
-		return fmt.Errorf("portforward request: failed to create portforward: %v", err)
-	}
-
-	portForwardToStore := portForward{
-		ID:               p.ID,
-		closeChan:        stopChan,
-		Pod:              p.Pod,
-		Cluster:          p.Cluster,
-		Namespace:        p.Namespace,
-		Service:          p.Service,
-		ServiceNamespace: p.ServiceNamespace,
-		TargetPort:       p.TargetPort,
-		Status:           RUNNING,
-		Port:             p.Port,
-		Error:            "",
-	}
-
-	go func() {
-		if err = forwarder.ForwardPorts(); err != nil { // Locks until stopChan is closed.
-			logger.Log(logger.LevelError, nil, err, "forwarding ports")
-			stopChan <- struct{}{}
-
-			portForwardToStore.Error = err.Error()
-			portforwardStore(cache, portForwardToStore)
-		}
-	}()
-
-	<-readyChan
-
-	if errOut.String() == "" {
-		portforwardStore(cache, portForwardToStore)
-	}
-
-	/* check every PodAvailabilityCheckTimer seconds if the pod for which we started a portforward is running
-	if not then we close the channel
-	*/
-	ticker := time.NewTicker(PodAvailabilityCheckTimer * time.Second)
-
-	go func() {
-		for range ticker.C {
-			err := checkIfPodIsRunning(clientset, p.Namespace, p.Pod)
-			if err != nil {
-				if errors.Is(err, syscall.ECONNREFUSED) {
-					continue
-				}
-
-				logger.Log(logger.LevelError, nil, err, "checking if pod is running")
-				stopChan <- struct{}{}
-
-				portForwardToStore.Error = err.Error()
-
-				portforwardStore(cache, portForwardToStore)
-				ticker.Stop()
-			}
-		}
-	}()
-
-	return nil
-}
-
-func checkIfPodIsRunning(clientset *kubernetes.Clientset, namespace string, pod string) error {
-	ctx := context.Background()
-
-	p, err := clientset.CoreV1().Pods(namespace).Get(ctx, pod, v1.GetOptions{})
-	if err != nil {
-		return err
-	}
-
-	if p.Status.Phase != corev1.PodRunning {
-		return errors.New("pod is not running")
-	}
-
-	return nil
-}
-
 // stopOrDeletePortForwardRequest is the payload for stop or delete port forward request handler.
 type stopOrDeletePortForwardRequest struct {
-	ID           string `json:"id"`
-	Cluster      string `json:"cluster"`
-	StopOrDelete bool   `json:"stopOrDelete"`
+	ID      string `json:"id"`
+	Cluster string `json:"cluster"`
+	// StopOrDelete is true to stop the forward and keep it in the list, and
+	// false to stop it and remove it.
+	StopOrDelete bool `json:"stopOrDelete"`
 }
 
 func (r *stopOrDeletePortForwardRequest) Validate() error {
@@ -391,7 +268,11 @@ func GetPortForwardByID(cache cache.Cache[interface{}], w http.ResponseWriter, r
 		return
 	}
 
-	id := r.URL.Query().Get("id")
+	id := r.PathValue("id")
+	if id == "" {
+		id = r.URL.Query().Get("id")
+	}
+
 	if id == "" {
 		logger.Log(logger.LevelError, nil, errors.New("id is required"), "getting portforward by id")
 		http.Error(w, "id is required", http.StatusBadRequest)
