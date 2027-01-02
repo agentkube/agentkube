@@ -17,31 +17,34 @@ interface NamespaceContextType {
   closeNamespacePicker: () => void;
 }
 
+// One shared empty list, so pages do not see a new one on every render
+const NOTHING_LOADED: never[] = [];
+
 const NamespaceContext = createContext<NamespaceContextType | undefined>(undefined);
 
 export const NamespaceProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [namespaces, setNamespaces] = useState<V1Namespace[]>([]);
-  const [selectedNamespaces, setSelectedNamespacesInternal] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadedNamespaces, setNamespaces] = useState<V1Namespace[]>([]);
+  const [loadedSelection, setSelectedNamespacesInternal] = useState<string[]>([]);
+  const [loadedCluster, setLoadedCluster] = useState<string | null>(null);
+  const [isLoading, setLoading] = useState(true);
+  const [loadError, setError] = useState<string | null>(null);
   const [isNamespacePickerOpen, setIsNamespacePickerOpen] = useState(false);
   const { currentContext } = useCluster();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
 
-  const [wsConnected, setWsConnected] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const connectionIdRef = useRef<string | null>(null);
-
   // Ref to track if all namespaces were selected
   const isAllSelectedRef = useRef<boolean>(false);
 
-  // Ref to track if initial namespace fetch is complete
-  const initialFetchComplete = useRef(false);
-
   // Track the last URL pathname+search to detect navigation
   const lastLocationRef = useRef<string>('');
+
+  // Until this cluster has answered, show nothing rather than the last one's
+  const isCurrent = !currentContext || loadedCluster === currentContext.name;
+  const namespaces = isCurrent ? loadedNamespaces : NOTHING_LOADED;
+  const selectedNamespaces = isCurrent ? loadedSelection : NOTHING_LOADED;
+  const loading = isLoading || !isCurrent;
+  const error = isCurrent ? loadError : null;
 
   // Compute available namespaces
   const availableNamespaces = namespaces
@@ -143,39 +146,26 @@ export const NamespaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     });
   }, []);
 
-  const connectWebSocket = useCallback(() => {
-    if (!currentContext) return;
-
-    const connectionId = currentContext.name;
-
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && connectionIdRef.current === connectionId) {
+  // Load the cluster's namespaces, then keep them up to date
+  useEffect(() => {
+    if (!currentContext) {
+      setError('No cluster context available');
+      setLoading(false);
       return;
     }
 
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
+    // Cleared on a switch, so nothing from the last cluster is used after it
+    let active = true;
+    let socket: WebSocket | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clusterName = currentContext.name;
 
-    if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current);
-      reconnectTimeoutRef.current = null;
-    }
-
-    try {
-      const clusterUrl = `${OPERATOR_WS_URL}/clusters/${currentContext.name}/api/v1/namespaces?watch=1`;
-      const ws = new WebSocket(clusterUrl);
-      wsRef.current = ws;
-      connectionIdRef.current = connectionId;
-
-      ws.onopen = () => {
-        if (connectionIdRef.current === connectionId) {
-          setWsConnected(true);
-        }
-      };
+    const connect = () => {
+      const ws = new WebSocket(`${OPERATOR_WS_URL}/clusters/${clusterName}/api/v1/namespaces?watch=1`);
+      socket = ws;
 
       ws.onmessage = (event) => {
-        if (connectionIdRef.current !== connectionId) return;
+        if (!active) return;
 
         try {
           const kubeEvent = JSON.parse(event.data);
@@ -188,43 +178,21 @@ export const NamespaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       };
 
       ws.onclose = (event) => {
-        if (connectionIdRef.current === connectionId) {
-          setWsConnected(false);
-          wsRef.current = null;
-          connectionIdRef.current = null;
-
-          if (event.code !== 1000 && event.code !== 1001 && currentContext) {
-            reconnectTimeoutRef.current = setTimeout(() => {
-              connectWebSocket();
-            }, 5000);
-          }
+        if (active && event.code !== 1000 && event.code !== 1001) {
+          timer = setTimeout(connect, 5000);
         }
       };
 
       ws.onerror = (error) => {
-        if (connectionIdRef.current === connectionId) {
-          console.error('Namespace WebSocket error:', error);
-          setWsConnected(false);
-        }
+        if (active) console.error('Namespace WebSocket error:', error);
       };
-    } catch (err) {
-      console.error('Failed to create namespace WebSocket:', err);
-    }
-  }, [currentContext, handleNamespaceEvent]);
+    };
 
-  // Fetch namespaces only when cluster context changes
-  useEffect(() => {
-    const fetchNamespaces = async () => {
-      if (!currentContext) {
-        setError('No cluster context available');
-        setLoading(false);
-        return;
-      }
-
+    const load = async () => {
       try {
         setLoading(true);
-        const namespacesData = await getNamespaces(currentContext.name);
-        setNamespaces(namespacesData);
+        const namespacesData = await getNamespaces(clusterName);
+        if (!active) return;
 
         // Extract namespace names
         const namespaceNames = namespacesData
@@ -244,38 +212,36 @@ export const NamespaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           isAllSelectedRef.current = true;
         }
 
+        setNamespaces(namespacesData);
+
         // Update location ref after initial setup
         lastLocationRef.current = location.pathname + location.search;
 
-        initialFetchComplete.current = true;
         setError(null);
       } catch (err) {
+        if (!active) return;
         console.error('Failed to fetch namespaces:', err);
+        // Keep this cluster's own list if it was only a refresh that failed
+        if (loadedCluster !== clusterName) {
+          setNamespaces([]);
+          setSelectedNamespacesInternal([]);
+        }
         setError(err instanceof Error ? err.message : 'Failed to fetch namespaces');
-      } finally {
-        setLoading(false);
       }
+
+      setLoadedCluster(clusterName);
+      setLoading(false);
+      connect();
     };
 
-    const initialize = async () => {
-      await fetchNamespaces();
-      // Start WebSocket for real-time updates after initial fetch
-      setTimeout(() => {
-        connectWebSocket();
-      }, 200);
-    };
-
-    initialize();
+    load();
 
     return () => {
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
+      active = false;
+      clearTimeout(timer);
+      socket?.close();
     };
-  }, [currentContext, connectWebSocket]);
+  }, [currentContext, handleNamespaceEvent]);
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     // Check for Ctrl+N or Cmd+N

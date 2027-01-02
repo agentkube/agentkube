@@ -1,9 +1,15 @@
 import React, { useState, useEffect } from 'react'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { ExploreSidebar } from '@/components/custom';
+import { useCluster } from '@/contexts/clusterContext';
 import { sidebarItems } from '@/constants/kubernetes-resource.constants';
 
+// Sections that show what is in one cluster. Chats, investigations and reports
+// are left out, as they can carry on after a switch.
+const CLUSTER_SECTIONS = ['explore', 'monitoring', 'cluster-report', 'cost', 'security', 'integrations'];
+
 const Dashboard = () => {
+  const { currentContext } = useCluster();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -64,6 +70,11 @@ const Dashboard = () => {
     );
   };
 
+  // A new key gives each cluster its own page, so an answer that arrives late
+  // from the last cluster is not shown as if it came from this one.
+  const section = location.pathname.split('/')[2];
+  const pageKey = !section || CLUSTER_SECTIONS.includes(section) ? currentContext?.name : undefined;
+
   return (
     <div className="flex h-[94vh] overflow-hidden">
       <ExploreSidebar
@@ -74,7 +85,7 @@ const Dashboard = () => {
         onExpandToggle={handleExpandToggle}
       />
       <div className="flex-1 overflow-auto">
-        <Outlet />
+        <Outlet key={pageKey} />
       </div>
     </div>
   );
