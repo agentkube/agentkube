@@ -30,6 +30,7 @@ import { ResourceFilterSidebar, type ColumnConfig } from '@/components/custom';
 import { Filter } from 'lucide-react';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
 import { useDriftAnalysis } from '@/contexts/useDriftAnalysis';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 // Define sorting types
 type SortDirection = 'asc' | 'desc' | null;
@@ -164,9 +165,8 @@ const Deployments: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedDeployments.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedDeployments.size > 0) {
           setSelectedDeployments(new Set());
         }
       }
@@ -179,7 +179,7 @@ const Deployments: React.FC = () => {
   }, [selectedDeployments]);
 
   // Handle restart action
-  const handleRestartDeployments = async () => {
+  const handleRestartDeployments = async (target?: V1Deployment) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -191,10 +191,13 @@ const Deployments: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedDeployments.size === 0 ? activeDeployment : null);
+
     try {
-      if (selectedDeployments.size === 0 && activeDeployment) {
+      if (single) {
         // Restart single active deployment
-        await restartDeployment(activeDeployment);
+        await restartDeployment(single);
       } else {
         // Restart all selected deployments
         for (const deploymentKey of selectedDeployments) {
@@ -374,7 +377,7 @@ const Deployments: React.FC = () => {
   };
 
   // Handle scale action
-  const handleScaleDeployment = () => {
+  const handleScaleDeployment = (target?: V1Deployment) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -386,10 +389,13 @@ const Deployments: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedDeployments.size === 0 ? activeDeployment : null);
+
     // Determine which deployments to scale
-    if (selectedDeployments.size === 0 && activeDeployment) {
+    if (single) {
       // Single active deployment
-      setSelectedResourcesForScaling([activeDeployment]);
+      setSelectedResourcesForScaling([single]);
     } else {
       // Multiple selected deployments
       const deploymentList = Array.from(selectedDeployments).map(key => {
@@ -427,7 +433,7 @@ const Deployments: React.FC = () => {
   };
 
   // Handle pause/resume deployments
-  const handlePauseResumeDeployment = async () => {
+  const handlePauseResumeDeployment = async (target?: V1Deployment) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -439,11 +445,14 @@ const Deployments: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedDeployments.size === 0 ? activeDeployment : null);
+
     try {
-      if (selectedDeployments.size === 0 && activeDeployment) {
+      if (single) {
         // Toggle pause/resume on single active deployment
-        const isPaused = isDeploymentPaused(activeDeployment);
-        await pauseResumeDeployment(activeDeployment, !isPaused);
+        const isPaused = isDeploymentPaused(single);
+        await pauseResumeDeployment(single, !isPaused);
       } else {
         // Apply to all selected deployments
         for (const deploymentKey of selectedDeployments) {
@@ -664,7 +673,7 @@ const Deployments: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleRestartDeployments}
+          onClick={() => handleRestartDeployments()}
         >
           <RefreshCw className="h-4 w-4 mr-2" />
           Restart {selectedDeployments.size > 1 ? `(${selectedDeployments.size})` : ''}
@@ -672,7 +681,7 @@ const Deployments: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleScaleDeployment}
+          onClick={() => handleScaleDeployment()}
         >
           <Edit3 className="h-4 w-4 mr-2" />
           Scale
@@ -680,7 +689,7 @@ const Deployments: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handlePauseResumeDeployment}
+          onClick={() => handlePauseResumeDeployment()}
         >
           {isPaused ? (
             <>
@@ -1322,7 +1331,7 @@ const Deployments: React.FC = () => {
                             e.stopPropagation();
                             setActiveDeployment(deployment);
                             setSelectedDeployments(new Set([`${deployment.metadata?.namespace}/${deployment.metadata?.name}`]));
-                            handleRestartDeployments();
+                            handleRestartDeployments(deployment);
                           }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                             <RefreshCw className="mr-2 h-4 w-4" />
                             Restart
@@ -1331,7 +1340,7 @@ const Deployments: React.FC = () => {
                             e.stopPropagation();
                             setActiveDeployment(deployment);
                             setSelectedDeployments(new Set([`${deployment.metadata?.namespace}/${deployment.metadata?.name}`]));
-                            handleScaleDeployment();
+                            handleScaleDeployment(deployment);
                           }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                             <Edit3 className="mr-2 h-4 w-4" />
                             Scale
@@ -1340,7 +1349,7 @@ const Deployments: React.FC = () => {
                             e.stopPropagation();
                             setActiveDeployment(deployment);
                             setSelectedDeployments(new Set([`${deployment.metadata?.namespace}/${deployment.metadata?.name}`]));
-                            handlePauseResumeDeployment();
+                            handlePauseResumeDeployment(deployment);
                           }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                             {isDeploymentPaused(deployment) ? (
                               <>

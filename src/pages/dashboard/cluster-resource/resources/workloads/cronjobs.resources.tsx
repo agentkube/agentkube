@@ -28,6 +28,7 @@ import { resourceToEnrichedSearchResult } from '@/utils/resource-to-enriched.uti
 import { toast } from '@/hooks/use-toast';
 import { useReconMode } from '@/contexts/useRecon';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 // Define sorting types
 type SortDirection = 'asc' | 'desc' | null;
@@ -212,9 +213,8 @@ const CronJobs: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedCronJobs.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedCronJobs.size > 0) {
           setSelectedCronJobs(new Set());
         }
       }
@@ -227,7 +227,7 @@ const CronJobs: React.FC = () => {
   }, [selectedCronJobs]);
 
   // Handle toggle suspend action
-  const handleToggleSuspend = async () => {
+  const handleToggleSuspend = async (target?: any) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -239,10 +239,13 @@ const CronJobs: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedCronJobs.size === 0 ? activeCronJob : null);
+
     try {
-      if (selectedCronJobs.size === 0 && activeCronJob) {
+      if (single) {
         // Toggle single active cronJob
-        await toggleSuspendCronJob(activeCronJob);
+        await toggleSuspendCronJob(single);
       } else {
         // Toggle all selected cronJobs
         for (const cronJobKey of selectedCronJobs) {
@@ -287,7 +290,7 @@ const CronJobs: React.FC = () => {
   };
 
   // Handle trigger manual job run
-  const handleTriggerJob = async () => {
+  const handleTriggerJob = async (target?: any) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -299,10 +302,13 @@ const CronJobs: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedCronJobs.size === 0 ? activeCronJob : null);
+
     try {
-      if (selectedCronJobs.size === 0 && activeCronJob) {
+      if (single) {
         // Trigger single active cronJob
-        await triggerCronJob(activeCronJob);
+        await triggerCronJob(single);
       } else {
         // Trigger all selected cronJobs
         for (const cronJobKey of selectedCronJobs) {
@@ -477,7 +483,7 @@ const CronJobs: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleTriggerJob}
+          onClick={() => handleTriggerJob()}
         >
           <Clock className="h-4 w-4 mr-2" />
           Trigger Job Now {selectedCronJobs.size > 1 ? `(${selectedCronJobs.size})` : ''}
@@ -485,7 +491,7 @@ const CronJobs: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleToggleSuspend}
+          onClick={() => handleToggleSuspend()}
         >
           {isSuspended ? (
             <>
@@ -1360,7 +1366,7 @@ const CronJobs: React.FC = () => {
                               e.stopPropagation();
                               setActiveCronJob(cronJob);
                               setSelectedCronJobs(new Set([`${cronJob.metadata?.namespace}/${cronJob.metadata?.name}`]));
-                              handleTriggerJob();
+                              handleTriggerJob(cronJob);
                             }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                               <Clock className="mr-2 h-4 w-4" />
                               Trigger Job Now
@@ -1369,7 +1375,7 @@ const CronJobs: React.FC = () => {
                               e.stopPropagation();
                               setActiveCronJob(cronJob);
                               setSelectedCronJobs(new Set([`${cronJob.metadata?.namespace}/${cronJob.metadata?.name}`]));
-                              handleToggleSuspend();
+                              handleToggleSuspend(cronJob);
                             }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                               {isCronJobSuspended(cronJob) ? (
                                 <>

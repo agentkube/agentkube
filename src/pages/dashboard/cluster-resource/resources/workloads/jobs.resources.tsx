@@ -27,6 +27,7 @@ import { useDrawer } from '@/contexts/useDrawer';
 import { resourceToEnrichedSearchResult } from '@/utils/resource-to-enriched.utils';
 import { toast } from '@/hooks/use-toast';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 
 // Define sorting types
@@ -159,9 +160,8 @@ const Jobs: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedJobs.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedJobs.size > 0) {
           setSelectedJobs(new Set());
         }
       }
@@ -174,7 +174,7 @@ const Jobs: React.FC = () => {
   }, [selectedJobs]);
 
   // Handle creating a new job from this job (re-run)
-  const handleRerunJob = async () => {
+  const handleRerunJob = async (target?: any) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -186,10 +186,13 @@ const Jobs: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedJobs.size === 0 ? activeJob : null);
+
     try {
-      if (selectedJobs.size === 0 && activeJob) {
+      if (single) {
         // Rerun single active job
-        await rerunJob(activeJob);
+        await rerunJob(single);
       } else {
         // Rerun all selected jobs
         for (const jobKey of selectedJobs) {
@@ -321,7 +324,7 @@ const Jobs: React.FC = () => {
   };
 
   // Handle terminate action
-  const handleTerminateJob = async () => {
+  const handleTerminateJob = async (target?: any) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -333,10 +336,13 @@ const Jobs: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedJobs.size === 0 ? activeJob : null);
+
     try {
-      if (selectedJobs.size === 0 && activeJob) {
+      if (single) {
         // Terminate single active job
-        await terminateJob(activeJob);
+        await terminateJob(single);
       } else {
         // Terminate all selected jobs
         for (const jobKey of selectedJobs) {
@@ -411,7 +417,7 @@ const Jobs: React.FC = () => {
 
         <div
           className={`px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center ${isRunning ? 'text-gray-400 dark:text-gray-600 pointer-events-none' : ''}`}
-          onClick={!isRunning ? handleRerunJob : undefined}
+          onClick={!isRunning ? () => handleRerunJob() : undefined}
         >
           <Play className="h-4 w-4 mr-2" />
           Re-run {selectedJobs.size > 1 ? `(${selectedJobs.size})` : ''}
@@ -420,7 +426,7 @@ const Jobs: React.FC = () => {
         {isRunning && (
           <div
             className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-            onClick={handleTerminateJob}
+            onClick={() => handleTerminateJob()}
           >
             <XCircle className="h-4 w-4 mr-2" />
             Terminate {selectedJobs.size > 1 ? `(${selectedJobs.size})` : ''}
@@ -1351,7 +1357,7 @@ const Jobs: React.FC = () => {
                                 if (jobStatus.status !== 'Running') {
                                   setActiveJob(job);
                                   setSelectedJobs(new Set([`${job.metadata?.namespace}/${job.metadata?.name}`]));
-                                  handleRerunJob();
+                                  handleRerunJob(job);
                                 }
                               }}
                               className={`hover:text-gray-700 dark:hover:text-gray-500 ${jobStatus.status === 'Running' ? 'text-gray-400 dark:text-gray-600 pointer-events-none' : ''}`}
@@ -1364,7 +1370,7 @@ const Jobs: React.FC = () => {
                                 e.stopPropagation();
                                 setActiveJob(job);
                                 setSelectedJobs(new Set([`${job.metadata?.namespace}/${job.metadata?.name}`]));
-                                handleTerminateJob();
+                                handleTerminateJob(job);
                               }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                                 <XCircle className="mr-2 h-4 w-4" />
                                 Terminate

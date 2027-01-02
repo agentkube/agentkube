@@ -44,6 +44,11 @@ const DeleteContextDialog: React.FC<DeleteContextDialogProps> = ({
   const [allowSystemKubeconfigDeletion, setAllowSystemKubeconfigDeletion] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // Only clusters from the user's own kubeconfig can also be removed from that file
+  const isSystemContext = contexts.find(ctx => ctx.name === contextToDelete)?.meta_data.source === 'kubeconfig';
+  // An uploaded cluster can be deleted even when it is the last one
+  const needsAlternative = isCurrentContext && (isSystemContext || availableContexts.length > 0);
+
   // Check if the context to delete is the current one
   useEffect(() => {
     if (contextToDelete && currentContext) {
@@ -113,7 +118,7 @@ const DeleteContextDialog: React.FC<DeleteContextDialogProps> = ({
           </DialogDescription>
         </DialogHeader>
 
-        {isCurrentContext && (
+        {needsAlternative && (
           <div className="py-4">
             <Alert variant="destructive" className="mb-4">
               <AlertCircle className="h-4 w-4" />
@@ -146,26 +151,32 @@ const DeleteContextDialog: React.FC<DeleteContextDialogProps> = ({
         )}
 
         {/* Checkbox for allowing system kubeconfig deletion */}
-        <div className="py-4">
-          <div className="flex items-center space-x-2">
-            <Checkbox
-              id="allow-system-deletion"
-              checked={allowSystemKubeconfigDeletion}
-              onCheckedChange={(checked) => setAllowSystemKubeconfigDeletion(checked === true)}
-            />
-            <label
-              htmlFor="allow-system-deletion"
-              className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-            >
-              Allow system kubeconfig deletion (modifies ~/.kube/config)
-            </label>
+        {isSystemContext ? (
+          <div className="py-4">
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id="allow-system-deletion"
+                checked={allowSystemKubeconfigDeletion}
+                onCheckedChange={(checked) => setAllowSystemKubeconfigDeletion(checked === true)}
+              />
+              <label
+                htmlFor="allow-system-deletion"
+                className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+              >
+                Allow system kubeconfig deletion (modifies ~/.kube/config)
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1 ml-6">
+              When checked, this will also remove the context from your system kubeconfig file (~/.kube/config).
+              Leave unchecked for safer deletion that only affects Agentkube.
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground mt-1 ml-6">
-            When checked, this will also remove the context from your system kubeconfig file (~/.kube/config).
-            Leave unchecked for safer deletion that only affects Agentkube.
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            This removes it from Agentkube. The cluster itself is not changed.
           </p>
-        </div>
-        
+        )}
+
         <DialogFooter>
           <Button variant="outline" onClick={onCancel} disabled={isDeleting}>
             Cancel
@@ -173,9 +184,9 @@ const DeleteContextDialog: React.FC<DeleteContextDialogProps> = ({
           <Button 
             variant="destructive" 
             onClick={handleSwitchAndDelete}
-            disabled={isDeleting || (isCurrentContext && (availableContexts.length === 0 || !alternativeContext))}
+            disabled={isDeleting || (needsAlternative && (availableContexts.length === 0 || !alternativeContext))}
           >
-            {isDeleting ? "Deleting..." : (isCurrentContext ? "Switch and Delete" : "Delete")}
+            {isDeleting ? "Deleting..." : (needsAlternative ? "Switch and Delete" : "Delete")}
           </Button>
         </DialogFooter>
       </DialogContent>

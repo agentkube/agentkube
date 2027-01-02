@@ -19,7 +19,6 @@ import ClusterCard, { ClusterItem } from '@/components/cluster/ClusterCard';
 import ClusterTreeView from '@/components/cluster/ClusterTreeView';
 import { useTheme } from 'next-themes';
 import { toast } from '@/hooks/use-toast';
-import { deleteContext } from '@/api/cluster';
 import { useAuth } from '@/contexts/useAuth';
 import { getUserProfile } from '@/api/auth';
 
@@ -499,63 +498,15 @@ const HomePage: React.FC = () => {
     }
   }, [contextMenu.clusterId]);
 
-  // Handle delete context action
-  const handleDeleteContext = useCallback(async () => {
-    if (contextMenu.clusterId) {
-      // Find the context to check its source
-      const contextToDelete = contexts.find(ctx => ctx.name === contextMenu.clusterId);
+  // Ask before deleting a context. The caller passes the name, so this never
+  // depends on which cluster was clicked before.
+  const handleDeleteContext = useCallback((clusterId: string | null) => {
+    if (!clusterId) return;
 
-      if (!contextToDelete) {
-        toast({
-          title: "Error",
-          description: "Context not found",
-          variant: "destructive"
-        });
-        return;
-      }
-
-      // If source is not 'kubeconfig', delete directly without dialog
-      if (contextToDelete.meta_data.source !== 'kubeconfig') {
-        try {
-          await deleteContext(contextMenu.clusterId, false);
-
-          // If deleting the selected cluster, clear selection
-          if (contextMenu.clusterId === selectedClusterId) {
-            setSelectedClusterId(null);
-          }
-
-          // Remove from pinned clusters if it's there
-          const isPinned = pinnedClusters.some(c => c.id === contextMenu.clusterId);
-          if (isPinned) {
-            setPinnedClusters(prev => prev.filter(c => c.id !== contextMenu.clusterId));
-          }
-
-          // Remove from recent connections if it's there
-          removeFromRecentConnections(contextMenu.clusterId);
-
-          // Refresh contexts to update the UI
-          await refreshContexts();
-
-          toast({
-            title: "Success",
-            description: `Context "${contextMenu.clusterId}" deleted successfully`
-          });
-        } catch (error) {
-          toast({
-            title: "Error",
-            description: `Failed to delete context: ${error instanceof Error ? error.message : 'Unknown error'}`,
-            variant: "destructive"
-          });
-        }
-      } else {
-        // For 'kubeconfig' source, show dialog
-        setContextToDelete(contextMenu.clusterId);
-        setDeleteDialogOpen(true);
-      }
-
-      setContextMenu(prev => ({ ...prev, visible: false }));
-    }
-  }, [contextMenu.clusterId, contexts, selectedClusterId, pinnedClusters, setPinnedClusters, refreshContexts, toast]);
+    setContextToDelete(clusterId);
+    setDeleteDialogOpen(true);
+    setContextMenu(prev => ({ ...prev, visible: false }));
+  }, []);
 
   const handleDeleteSuccess = useCallback((deletedContextName: string) => {
     // If deleting the selected cluster, clear selection
@@ -635,13 +586,6 @@ const HomePage: React.FC = () => {
   }, [contextMenu.clusterId, handleConnect]);
 
   // Wrapper functions for the action buttons
-  const handleDirectDelete = useCallback((clusterId: string) => {
-    // Set the context menu clusterId temporarily to reuse existing logic
-    setContextMenu(prev => ({ ...prev, clusterId }));
-    // Then call the existing delete handler
-    handleDeleteContext();
-  }, [handleDeleteContext]);
-
   const handleDirectPin = useCallback((clusterId: string) => {
     // Check in recent connections first, then available clusters
     const clusterToPin = recentClusterItems.find((c: ClusterItem) => c.id === clusterId) ||
@@ -704,7 +648,7 @@ const HomePage: React.FC = () => {
 
         <div
           className="px-4 py-2 flex items-center gap-2 hover:bg-gray-100 dark:hover:bg-foreground/5 cursor-pointer rounded-sm text-red-500"
-          onClick={handleDeleteContext}
+          onClick={() => handleDeleteContext(contextMenu.clusterId)}
         >
           <Trash2 size={16} />
           <span>Delete context</span>
@@ -798,7 +742,7 @@ const HomePage: React.FC = () => {
                       setContextToRename(cluster.id);
                       setRenameDialogOpen(true);
                     }}
-                    onDelete={handleDirectDelete}
+                    onDelete={handleDeleteContext}
                     onPin={handleDirectPin}
                     onUnpin={handleDirectUnpin}
                     viewMode={viewMode}
@@ -893,7 +837,7 @@ const HomePage: React.FC = () => {
                     setContextToRename(clusterId);
                     setRenameDialogOpen(true);
                   }}
-                  onDelete={handleDirectDelete}
+                  onDelete={handleDeleteContext}
                   onPin={handleDirectPin}
                   onUnpin={handleDirectUnpin}
                   theme={theme}
@@ -920,7 +864,7 @@ const HomePage: React.FC = () => {
                       setContextToRename(cluster.id);
                       setRenameDialogOpen(true);
                     }}
-                    onDelete={handleDirectDelete}
+                    onDelete={handleDeleteContext}
                     onPin={handleDirectPin}
                     onUnpin={handleDirectUnpin}
                     viewMode={viewMode}

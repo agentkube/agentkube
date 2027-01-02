@@ -31,6 +31,7 @@ import { resourceToEnrichedSearchResult } from '@/utils/resource-to-enriched.uti
 import { toast } from '@/hooks/use-toast';
 import { getStoredColumnConfig, saveColumnConfig, clearColumnConfig } from '@/utils/columnConfigStorage';
 import { useDriftAnalysis } from '@/contexts/useDriftAnalysis';
+import { isConfirmationOpen } from '@/utils/confirmation-open';
 
 // Define sorting types
 type SortDirection = 'asc' | 'desc' | null;
@@ -162,9 +163,8 @@ const DaemonSets: React.FC = () => {
         const isTableHeadClick = target.closest('thead') !== null;
         const isOutsideTable = !isTableClick || isTableHeadClick;
         const isContextMenuClick = contextMenuRef.current?.contains(event.target as Node) || false;
-        const isAlertDialogClick = document.querySelector('.dialog-root')?.contains(event.target as Node) || false;
 
-        if (isOutsideTable && !isContextMenuClick && !isAlertDialogClick && selectedDaemonSets.size > 0) {
+        if (isOutsideTable && !isContextMenuClick && !isConfirmationOpen() && selectedDaemonSets.size > 0) {
           setSelectedDaemonSets(new Set());
         }
       }
@@ -177,7 +177,7 @@ const DaemonSets: React.FC = () => {
   }, [selectedDaemonSets]);
 
   // Handle restart action for DaemonSets (rolling restart)
-  const handleRestartDaemonSets = async () => {
+  const handleRestartDaemonSets = async (target?: V1DaemonSet) => {
     if (isReconMode) {
       toast({
         title: "Recon Mode",
@@ -189,10 +189,13 @@ const DaemonSets: React.FC = () => {
 
     setShowContextMenu(false);
 
+    // The row menu passes its own row, because the state set in the same click is not ready yet
+    const single = target ?? (selectedDaemonSets.size === 0 ? activeDaemonSet : null);
+
     try {
-      if (selectedDaemonSets.size === 0 && activeDaemonSet) {
+      if (single) {
         // Restart single active daemonSet
-        await restartDaemonSet(activeDaemonSet);
+        await restartDaemonSet(single);
       } else {
         // Restart all selected daemonSets
         for (const daemonSetKey of selectedDaemonSets) {
@@ -498,7 +501,7 @@ const DaemonSets: React.FC = () => {
 
         <div
           className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer flex items-center"
-          onClick={handleRestartDaemonSets}
+          onClick={() => handleRestartDaemonSets()}
         >
           <RefreshCw className="h-4 w-4 mr-2" />
           Restart {selectedDaemonSets.size > 1 ? `(${selectedDaemonSets.size})` : ''}
@@ -1203,7 +1206,7 @@ const DaemonSets: React.FC = () => {
                             e.stopPropagation();
                             setActiveDaemonSet(daemonSet);
                             setSelectedDaemonSets(new Set([`${daemonSet.metadata?.namespace}/${daemonSet.metadata?.name}`]));
-                            handleRestartDaemonSets();
+                            handleRestartDaemonSets(daemonSet);
                           }} className='hover:text-gray-700 dark:hover:text-gray-500'>
                             <RefreshCw className="mr-2 h-4 w-4" />
                             Restart
